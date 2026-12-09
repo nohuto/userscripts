@@ -64,11 +64,15 @@ Each feature can be changed via the `config` object, which has main & sub settin
 
 </details>
 
-## YouTube
+## URLs
 
 ```powershell
+https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/twitch.js
+
 https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/youtube.js
 ```
+
+## YouTube
 
 ### blockAds
 
@@ -252,10 +256,6 @@ Turns off the "Inline playback" setting, so hovering a thumbnail never starts a 
 Removes page transitions/animations outside the player (cosmetic), but causes +~50ms of style work on feed loads.
 
 ## Twitch
-
-```powershell
-https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/twitch.js
-```
 
 ### blockAds
 
