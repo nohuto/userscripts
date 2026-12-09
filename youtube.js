@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Script
 // @namespace    nohuto/userscripts
-// @version      0.0.1.0
+// @version      0.1.1
 // @description  Make YouTube usable
 // @author       nohuto
 // @license      AGPL-3.0-or-later
@@ -20,6 +20,11 @@
     // Settings
     //
     const config = {
+        //
+        // Ads, video ads & sponsored cards in feeds, search and on watch pages, merch/product shelves, paid promotion label & download buttons
+        //
+        blockAds: true, // bool
+
         //
         // Theater mode
         //
@@ -51,8 +56,7 @@
         // Video filters, hide video cards
         //
         filterVideos: true, // bool
-            hideMembersOnly: true, // bool (members only & members first videos, yt uses the same badge for both)
-            hideBuyOrRent: true, // bool (buy/rent movies & videos)
+            hidePaidVideos: true, // bool (members only/members first & buy/rent videos)
             filterTitles: [], // string[] (case insensitive regex sources matched against titles, e.g. ['giveaway', 'reaction'])
             filterChannels: [], // string[] (channel names or @handles, case insensitive)
             filterMinDuration: 0, // number (seconds, hides shorter videos, 0 = off)
@@ -114,10 +118,9 @@
         disableAnimations: false // bool
     };
 
-    // main setting disables its whole group
     const groups = {
         deArrow: ['replaceTitles', 'replaceThumbnails'],
-        filterVideos: ['hideMembersOnly', 'hideBuyOrRent', 'filterTitles', 'filterChannels', 'filterMinDuration'],
+        filterVideos: ['hidePaidVideos', 'filterTitles', 'filterChannels', 'filterMinDuration'],
         masthead: ['hideVoiceSearch', 'hideCreateButton', 'hideNotifications'],
         guide: ['hideExplore', 'hideMoreFromYouTube', 'hideReportHistory', 'hideGuideFooter'],
         feeds: ['hideFilterChips', 'hideSearchShelves', 'hideMostRelevant', 'hideThumbnails'],
@@ -149,24 +152,61 @@
         }
     } catch { }
 
+    // player schedules video, companion & overlay ads from these response fields, so it plays the video directly without them
+    if (config.blockAds) {
+        const page = typeof unsafeWindow === 'object' ? unsafeWindow : window;
+        const adKeys = ['adPlacements', 'adSlots', 'playerAds'];
+        const adKeyPattern = new RegExp('"(' + adKeys.join('|') + ')"');
+        // get_watch returns an array that carries the player response next to the watch page data
+        const pruneAds = data => {
+            if (Array.isArray(data)) data.forEach(pruneAds); else if (data && typeof data === 'object') {
+                for (const key of adKeys) delete data[key];
+                data.playerResponse && pruneAds(data.playerResponse);
+            }
+            return data;
+        };
+        // first page load, the inline script assigns it before the player starts
+        let initialPlayerResponse;
+        Object.defineProperty(page, 'ytInitialPlayerResponse', {
+            configurable: true,
+            get: () => initialPlayerResponse,
+            set: value => void (initialPlayerResponse = pruneAds(value))
+        });
+        // later videos load it through fetch (string, Request or URL), in page navigation from get_watch,
+        // responses without ad fields skip the json round trip
+        const nativeFetch = page.fetch;
+        page.fetch = function (input) {
+            const promise = nativeFetch.apply(this, arguments);
+            return /\/youtubei\/v1\/(player|get_watch)\b/.test(String(input?.url ?? input)) ? promise.then(response => response.ok ? response.clone().text().then(text => adKeyPattern.test(text) ? new Response(JSON.stringify(pruneAds(JSON.parse(text))), response) : response).catch(error => {
+                // aborted navigations are expected, anything else means ads were not removed from this response
+                error.name !== 'AbortError' && console.warn('[YouTube Ads]', error.message);
+                return response;
+            }) : response) : promise;
+        };
+    }
+
     const rules = [];
     function hide(enabled, selectors) {
         if (enabled) rules.push(selectors + ' { display: none !important; }');
     }
     const each = (elements, suffix) => elements.map(element => element + suffix).join(', ');
+    // sponsored cards come with the feed and search data, grid cells go with their slot, a direct child path keeps the check from scanning whole cards
+    hide(config.blockAds, 'ytd-ad-slot-renderer, ytd-search-pyv-renderer, ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer), #masthead-ad');
+    // suggested action is the in-player "View products" badge, download buttons only work with premium and the card menu item is only recognizable by its icon
+    hide(config.blockAds, 'ytd-merch-shelf-renderer, yt-shopping-timely-shelf-content-view-model, .ytp-suggested-action, .ytp-paid-content-overlay, ytd-download-button-renderer, ytd-popup-container yt-list-item-view-model:has(path[d^="M12 2a1 1 0 00-1 1v11.586l-4.293-4.293"])');
     hide(config.hideThumbnails, 'ytd-thumbnail:not(.player-container-background-image), yt-thumbnail-view-model, yt-collection-thumbnail-view-model, .ytLockupViewModelContentImage, ytd-playlist-thumbnail, ytd-moving-thumbnail-renderer, ytd-video-preview, ytm-media-item .media-item-thumbnail-container, ytm-video-with-context-renderer .video-thumbnail-container-large, ytm-compact-video-renderer .video-thumbnail-container-compact');
     if (config.hideThumbnails) rules.push('.ytLockupViewModelMetadata { width: 100% !important; margin-left: 0 !important; }');
     hide(config.hideVoiceSearch, '#voice-search-button, ytm-masthead .voice-search-button');
     hide(config.hideCreateButton, 'yt-create-button-view-model, ytd-masthead ytd-button-renderer:has([aria-label="Create"]), ytd-masthead ytd-topbar-menu-button-renderer:has([aria-label="Create"]), ytd-masthead ytd-button-renderer:has([aria-label="Erstellen"]), ytd-masthead ytd-topbar-menu-button-renderer:has([aria-label="Erstellen"]), ytd-masthead a[href^="https://studio.youtube.com/channel/"][href$="/videos/upload"]');
     hide(config.hideNotifications, 'ytd-notification-topbar-button-renderer, yt-notification-topbar-button-view-model, ' + each(['ytd-masthead ytd-topbar-menu-button-renderer', 'ytd-masthead button-view-model'], ':has([aria-label^="Notifications"], [aria-label^="Benachrichtigungen"])'));
     hide(config.hideFilterChips, 'ytd-feed-filter-chip-bar-renderer, chip-bar-view-model, yt-chip-cloud-renderer, ytd-chip-cloud-renderer, yt-chip-cloud-view-model, ytm-chip-cloud-renderer, #chips-wrapper.ytd-watch-next-secondary-results-renderer');
-    // the shared header background still reserves the chip bar height
+    // shared header background still reserves the chip bar height
     if (config.hideFilterChips) rules.push('ytd-app #frosted-glass { height: var(--ytd-masthead-height, 56px) !important; }');
     hide(config.hideSearchShelves, 'ytd-search ytd-item-section-renderer > #contents > ytd-shelf-renderer, ytd-search ytd-item-section-renderer > #contents > ytd-horizontal-card-list-renderer');
     const lockups = ['ytd-rich-item-renderer', 'yt-lockup-view-model'];
     const renderers = ['ytd-video-renderer', 'ytd-grid-video-renderer', 'ytd-compact-video-renderer', 'ytd-playlist-video-renderer', 'ytd-movie-renderer', 'ytd-grid-movie-renderer'];
-    hide(config.hideMembersOnly, each(lockups, ':has(.ytBadgeShapeCommerce)') + ', ' + each(renderers, ':has(.ytBadgeShapeMembership, .badge-style-type-members-only)'));
-    hide(config.hideBuyOrRent, each(renderers, ':has(.ytBadgeShapeCommerce, .badge-style-type-ypc)') + ', ytd-movie-renderer:has(#offer-buttons ytd-button-renderer)');
+    // lockups use the commerce badge for members only ("Try for €0") and pay to watch ("Pay to watch") alike
+    hide(config.hidePaidVideos, each(lockups, ':has(.ytBadgeShapeCommerce)') + ', ' + each(renderers, ':has(.ytBadgeShapeCommerce, .ytBadgeShapeMembership, .badge-style-type-members-only, .badge-style-type-ypc)') + ', ytd-movie-renderer:has(#offer-buttons ytd-button-renderer)');
     if (config.gridItemsPerRow > 0) {
         rules.push('ytd-rich-grid-renderer > #contents { container-type: inline-size; }');
         for (let items = 1; items <= config.gridItemsPerRow; items++) rules.push('@container (min-width: ' + items * 266 + 'px) { ytd-rich-grid-renderer > #contents > ytd-rich-item-renderer { --ytd-rich-grid-items-per-row: ' + items + ' !important; } }');
@@ -204,8 +244,9 @@
     const blockedChannels = new Set(config.filterChannels.map(name => name.trim().toLowerCase()));
     const filterCards = titlePatterns.length > 0 || blockedChannels.size > 0 || config.filterMinDuration > 0;
     const brandCards = config.replaceTitles || config.replaceThumbnails;
-    hide(config.blockShorts || config.hideExplore || config.hideMoreFromYouTube || config.hideMostRelevant || filterCards, '[data-userscript-hidden]');
-    if (config.gridItemsPerRow > 0 || config.blockShorts || config.hideMembersOnly || config.hideBuyOrRent || filterCards) rules.push('ytd-rich-grid-renderer > #contents > ytd-rich-item-renderer[rendered-from-rich-grid] { margin-left: calc(var(--ytd-rich-grid-item-margin) / 2) !important; margin-right: calc(var(--ytd-rich-grid-item-margin) / 2) !important; }');
+    // marker is only set by enabled features
+    hide(true, '[data-userscript-hidden]');
+    if (config.gridItemsPerRow > 0 || config.blockAds || config.blockShorts || config.hidePaidVideos || filterCards) rules.push('ytd-rich-grid-renderer > #contents > ytd-rich-item-renderer[rendered-from-rich-grid] { margin-left: calc(var(--ytd-rich-grid-item-margin) / 2) !important; margin-right: calc(var(--ytd-rich-grid-item-margin) / 2) !important; }');
     if (rules.length) {
         const style = document.createElement('style');
         style.textContent = rules.join('\n');
@@ -214,15 +255,16 @@
     }
 
     // native css has no text selector for headings and filter chips
+    const guideHeaders = '#header, #header-heading, #guide-section-title';
     const textSelector = [
-        config.hideExplore || config.hideMoreFromYouTube ? 'ytd-guide-section-renderer #header, ytd-guide-section-renderer #header-heading, ytd-guide-section-renderer #guide-section-title' : '',
+        config.hideExplore || config.hideMoreFromYouTube ? 'ytd-guide-section-renderer :is(' + guideHeaders + ')' : '',
         config.hideMostRelevant ? ':is(ytd-rich-shelf-renderer, ytm-rich-shelf-renderer) :is(#title, h2)' : '',
         config.blockShorts ? 'yt-chip-cloud-chip-renderer, yt-chip-shape, chip-view-model, yt-tab-shape, tp-yt-paper-tab' : ''
     ].filter(Boolean).join(', ');
     function cleanText(element) {
         const label = element.textContent.trim().toLowerCase();
         const section = element.closest('ytd-guide-section-renderer');
-        if (section && element.matches('#header, #header-heading, #guide-section-title')) {
+        if (section && element.matches(guideHeaders)) {
             if (config.hideExplore && ['explore', 'entdecken'].includes(label) ||
                 config.hideMoreFromYouTube && ['more from youtube', 'mehr von youtube'].includes(label)) {
                 section.setAttribute('data-userscript-hidden', '');
@@ -299,6 +341,7 @@
         let notice = null;
         let noticeData = null;
         let noticeTimer = null;
+        const playbackEvents = ['timeupdate', 'seeking', 'play'];
         const cache = new Map();
         const categories = skipSponsors ? encodeURIComponent(JSON.stringify(config.sponsorCategories)) : '';
 
@@ -307,15 +350,18 @@
             noticeData = details;
             const root = player?.closest('#movie_player, #shorts-player, .html5-video-player') || player?.parentElement;
             if (!root) return;
+            // player stacks its own top left labels (paid promotion) in this corner, in its flow the notice goes below them
+            const corner = root.querySelector('.ytp-overlay-top-left');
             if (!notice) {
                 notice = document.createElement('div');
                 notice.className = 'userscript-sponsor-notice';
                 notice.setAttribute('role', 'status');
-                notice.style.cssText = 'position:absolute;top:0;left:0;z-index:70;padding:5px;color:white;background:rgba(0,0,0,.8);font:14px/1.4 sans-serif;max-width:calc(100% - 10px);pointer-events:none;';
+                notice.style.cssText = 'top:0;left:0;z-index:70;width:fit-content;padding:5px;color:white;background:rgba(0,0,0,.8);font:14px/1.4 sans-serif;max-width:calc(100% - 10px);pointer-events:none;';
             }
-            if (notice.parentElement !== root) {
-                if (getComputedStyle(root).position === 'static') root.style.position = 'relative';
-                root.appendChild(notice);
+            notice.style.position = corner ? 'static' : 'absolute';
+            if (notice.parentElement !== (corner || root)) {
+                if (!corner && getComputedStyle(root).position === 'static') root.style.position = 'relative';
+                (corner || root).appendChild(notice);
             }
             notice.replaceChildren();
             let label = notice;
@@ -390,12 +436,15 @@
 
         function brandingRequest(path) {
             return new Promise(resolve => {
-                const finish = text => {
+                // 404 means no submissions, other failures are reported like skip segment failures
+                const finish = (text, error) => {
                     brandingRequests--;
                     brandingQueue.shift()?.();
+                    error && console.warn('[YouTube DeArrow]', error);
                     try {
                         resolve(text ? JSON.parse(text) : null);
                     } catch {
+                        console.warn('[YouTube DeArrow] invalid response');
                         resolve(null);
                     }
                 };
@@ -404,11 +453,11 @@
                     try {
                         GM.xmlHttpRequest({
                             method: 'GET', url: 'https://' + config.sponsorServer + path, timeout: 10000, headers: { Accept: 'application/json' },
-                            onload: response => finish(response.status === 200 ? response.responseText : ''),
-                            onerror: () => finish(''), ontimeout: () => finish(''), onabort: () => finish('')
+                            onload: response => response.status === 200 ? finish(response.responseText) : finish('', response.status !== 404 && 'DeArrow returned HTTP ' + response.status),
+                            onerror: () => finish('', 'DeArrow request failed'), ontimeout: () => finish('', 'DeArrow request timed out'), onabort: () => finish('')
                         })?.catch?.(() => { });
-                    } catch {
-                        finish('');
+                    } catch (error) {
+                        finish('', error.message);
                     }
                 };
                 // feeds can add dozens of cards at once
@@ -446,19 +495,19 @@
             // yt can recycle a card by changing only its link, so check the dom instead of the cached id
             if (!branding || state?.id !== id || !card.isConnected || cardId(card) !== id) return;
             const title = branding.titles?.[0];
-            // the top submission is the original when the community kept the real title
+            // top submission is the original when the community kept the real title
             if (config.replaceTitles && title && !title.original && (title.locked || title.votes >= 0) && title.title) {
                 const text = title.title.replace(/(^|\s)>(\S)/g, '$1$2');
                 const node = titleNode(card);
                 state.applied = text;
-                // edit yt's own text node so its later updates still replace the title
+                // edit the text node yt owns so its later updates still replace the title
                 if (node && node.data !== text) node.data = text;
             }
             const thumbnail = branding.thumbnails?.[0];
             const replaceThumbnail = config.replaceThumbnails && thumbnail && !thumbnail.original && (thumbnail.locked || thumbnail.votes >= 0) && Number.isFinite(thumbnail.timestamp);
             const img = replaceThumbnail && card.querySelector('ytd-thumbnail img, yt-thumbnail-view-model img');
             if (!img) {
-                if (replaceThumbnail) state.done = false;
+                if (replaceThumbnail) state.requested = false;
                 return;
             }
             const url = 'https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=' + id + '&time=' + thumbnail.timestamp;
@@ -467,7 +516,7 @@
                 img.removeAttribute('srcset');
                 img.src = url;
             };
-            // the service answers 204 until a thumbnail was generated, keep the original then
+            // service answers 204 until a thumbnail was generated, keep the original then
             const test = new Image();
             // yt only sets src once the card is visible and would overwrite an earlier swap
             test.onload = () => img.getAttribute('src') ? swap() : img.addEventListener('load', swap, { once: true });
@@ -480,27 +529,26 @@
             const text = titleNode(card)?.data.trim() || '';
             let state = cards.get(card);
             const changed = state?.id !== id;
-            if (changed) cards.set(card, state = { id, original: text, applied: '', done: false });
+            if (changed) cards.set(card, state = { id, original: text, applied: '', requested: false });
             else if (text && text !== state.applied && text !== state.original) {
                 state.original = text;
                 state.applied = '';
-                state.done = false;
-            } else if (state.applied && text === state.original) state.done = false;
-            else if (!filterCards) return;
+                state.requested = false;
+            } else if (state.applied && text === state.original) state.requested = false;
             let hidden = false;
             if (filterCards) {
                 const channel = card.querySelector('ytd-channel-name a, #channel-name a, .ytContentMetadataViewModelMetadataRow:first-child .ytContentMetadataViewModelMetadataText');
                 const handle = card.querySelector('a[href^="/@"]')?.getAttribute('href').slice(1).split('/')[0];
                 const duration = card.querySelector('ytd-thumbnail-overlay-time-status-renderer #text, yt-thumbnail-badge-view-model .ytBadgeShapeText')?.textContent.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
+                // filters match the youtube title, a dearrow replacement also lands in this observer
                 hidden = titlePatterns.some(pattern => pattern.test(state.original)) ||
                     !!channel && blockedChannels.has(channel.textContent.trim().toLowerCase()) ||
                     !!handle && blockedChannels.has(decodeURIComponent(handle).toLowerCase()) ||
                     !!duration && (duration[1] || 0) * 3600 + duration[2] * 60 + +duration[3] < config.filterMinDuration;
                 (card.closest('ytd-rich-item-renderer') || card).toggleAttribute('data-userscript-hidden', hidden);
             }
-            // once per video and title
-            if (brandCards && !hidden && !state.done) {
-                state.done = true;
+            if (brandCards && !hidden && !state.requested) {
+                state.requested = true;
                 void loadBranding(id).then(branding => applyBranding(card, id, branding));
             }
         }
@@ -512,7 +560,8 @@
         }
 
         function playback(event) {
-            if (!player || player.paused || player.ended) return;
+            // ads play in the same video element, their times must not trigger skips or the one time highlight notice
+            if (!player || player.paused || player.ended || player.closest('.ad-showing')) return;
             const time = player.currentTime;
             if (time < previousTime || event.type === 'seeking') index = 0;
             while (index < data.segments.length && time >= data.segments[index].segment[1]) index++;
@@ -536,7 +585,7 @@
 
         function bindPlayer(next) {
             if (player === next) return;
-            if (player) for (const type of ['timeupdate', 'seeking', 'play']) player.removeEventListener(type, playback);
+            if (player) for (const type of playbackEvents) player.removeEventListener(type, playback);
             player = next;
             notice?.remove();
             index = 0;
@@ -544,7 +593,7 @@
             if (player) {
                 // requests can finish before youtube attaches the video
                 if (noticeData) notify(noticeData);
-                if (data.segments.length || data.highlight) for (const type of ['timeupdate', 'seeking', 'play']) player.addEventListener(type, playback);
+                if (data.segments.length || data.highlight) for (const type of playbackEvents) player.addEventListener(type, playback);
                 playback({ type: 'play' });
             }
         }
@@ -585,8 +634,7 @@
                 }
                 if (revision !== generation || getVideoId() !== id) return;
                 data = result;
-                // empty responses do not need playback event handlers
-                if (player && (data.segments.length || data.highlight)) for (const type of ['timeupdate', 'seeking', 'play']) player.addEventListener(type, playback);
+                if (player && (data.segments.length || data.highlight)) for (const type of playbackEvents) player.addEventListener(type, playback);
                 index = 0;
                 previousTime = -1;
                 if (result.segments.length) notify({ title: 'Skippable segments found (' + result.count + ')' });

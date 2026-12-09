@@ -6,6 +6,7 @@ Each feature can be changed via the `config` object, which has main & sub settin
 <summary>Overview:</summary>
 
 - [YouTube](#youtube)
+  - [blockAds](#blockads)
   - [theaterMode](#theatermode)
   - [preferredQuality](#preferredquality)
   - [sponsorBlock](#sponsorblock)
@@ -18,8 +19,7 @@ Each feature can be changed via the `config` object, which has main & sub settin
     - [replaceTitles](#replacetitles)
     - [replaceThumbnails](#replacethumbnails)
   - [filterVideos](#filtervideos)
-    - [hideMembersOnly](#hidemembersonly)
-    - [hideBuyOrRent](#hidebuyorrent)
+    - [hidePaidVideos](#hidepaidvideos)
     - [filterTitles](#filtertitles)
     - [filterChannels](#filterchannels)
     - [filterMinDuration](#filterminduration)
@@ -41,7 +41,7 @@ Each feature can be changed via the `config` object, which has main & sub settin
   - [disableInlinePlayback](#disableinlineplayback)
   - [disableAnimations](#disableanimations)
 - [Twitch](#twitch)
-  - [blockAds](#blockads)
+  - [blockAds](#blockads-1)
   - [keepTabActive](#keeptabactive)
   - [preferredQuality](#preferredquality-1)
   - [theatreMode](#theatremode)
@@ -69,6 +69,10 @@ Each feature can be changed via the `config` object, which has main & sub settin
 ```powershell
 https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/youtube.js
 ```
+
+### blockAds
+
+Removes video ads (pre/mid-rolls, companion & overlay ads) from the player data before the player sees them, hides sponsored cards in feeds, search & on watch pages, merch/product shelves, the "Includes paid promotion" label and the download buttons (they only work with *Premium*).
 
 ### theaterMode
 
@@ -123,11 +127,11 @@ Shows "Skippable segments found", "Skipped ... segment" and highlight notices in
 
 #### sponsorHashing
 
-`true` only sends the first 4 characters of the video IDs SHA-256 hash, so the server doesn't learn which video you watch, `false` sends the video id (also used by DeArrow).
+`true` only sends the first 4 characters of the video IDs SHA-256 hash, so the server doesn't learn which video you watch, `false` sends the video id (also used for DeArrow lookups).
 
 #### sponsorServer
 
-API host without `https://` or a path, `sponsor.ajay.app` is the official SponsorBlock & DeArrow API (also used by DeArrow).
+API host without `https://` or a path, `sponsor.ajay.app` is the official SponsorBlock & DeArrow API (thumbnail images come from `dearrow-thumb.ajay.app`).
 
 ### deArrow
 
@@ -147,15 +151,11 @@ Uses the community thumbnail (frame picked from the video).
 
 ### filterVideos
 
-#### hideMembersOnly
+#### hidePaidVideos
 
-Videos only channel members can watch, YT uses the same badge for "Members first" (early access), so those are hidden too.
+Videos you've to pay for, members only videos (YT uses the same badge for "Members first" early access, so those are hidden too) and movies/videos you've to buy/rent.
 
 ![](assets/youtube/hideMembersOnly.png?raw=true)
-
-#### hideBuyOrRent
-
-Movies/videos you've to buy or rent.
 
 ![](assets/youtube/hideBuyOrRent.png?raw=true)
 
@@ -259,7 +259,9 @@ https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/twitch.js
 
 ### blockAds
 
-Removes video ads from live streams by swapping in ad free playlists & hides display ads.
+Removes video ads from live streams by swapping in an ad free backup stream (up to 360p for `autoplay`) when Twitch has one, otherwise the ad segments are blanked and the stream continues once the ad ends.
+
+VOD ads are answered with Twitchs own "no ad" response.
 
 ### keepTabActive
 
