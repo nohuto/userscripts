@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Script
 // @namespace    nohuto/userscripts
-// @version      0.1.1
+// @version      0.1.2
 // @description  Make YouTube usable
 // @author       nohuto
 // @license      AGPL-3.0-or-later
@@ -330,16 +330,15 @@
     'ytd-grid-movie-renderer',
   ];
   // lockups use the commerce badge for members only ("Try for €0") and pay to watch ("Pay to watch") alike
-  hide(
-    config.hidePaidVideos,
+  const paidVideos =
     each(lockups, ':has(.ytBadgeShapeCommerce)') +
-      ', ' +
-      each(
-        renderers,
-        ':has(.ytBadgeShapeCommerce, .ytBadgeShapeMembership, .badge-style-type-members-only, .badge-style-type-ypc)',
-      ) +
-      ', ytd-movie-renderer:has(#offer-buttons ytd-button-renderer)',
-  );
+    ', ' +
+    each(
+      renderers,
+      ':has(.ytBadgeShapeCommerce, .ytBadgeShapeMembership, .badge-style-type-members-only, .badge-style-type-ypc)',
+    ) +
+    ', ytd-movie-renderer:has(#offer-buttons ytd-button-renderer)';
+  hide(config.hidePaidVideos, paidVideos);
   if (config.gridItemsPerRow > 0) {
     rules.push(
       'ytd-rich-grid-renderer > #contents { container-type: inline-size; }',
@@ -383,11 +382,10 @@
     config.hideDescription,
     'ytd-watch-metadata #description, ytd-video-secondary-info-renderer #description, ytm-watch .slim-video-metadata-info',
   );
+  const relatedVideos =
+    'ytd-watch-flexy #related, ytm-item-section-renderer[section-identifier="related-items"]';
   if (config.hideRelatedVideos) {
-    hide(
-      true,
-      'ytd-watch-flexy #related, ytm-item-section-renderer[section-identifier="related-items"]',
-    );
+    hide(true, relatedVideos);
     // collapse the video column while keeping chat, playlists and open panels available
     const panels =
       'ytd-live-chat-frame, ytd-playlist-panel-renderer:not([hidden]), ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]' +
@@ -396,14 +394,23 @@
         : '');
     hide(true, 'ytd-watch-flexy #secondary:not(:has(' + panels + '))');
   }
-  hide(
-    config.hideExplore,
-    'ytd-guide-section-renderer:has(a[href="/feed/trending"]), ytd-guide-section-renderer:has(a[href="/gaming"]), ytd-guide-section-renderer:has(a[href="/feed/explore"])',
-  );
-  hide(
-    config.hideMoreFromYouTube,
-    'ytd-guide-section-renderer:has(a[href^="https://www.youtube.com/premium"]), ytd-guide-section-renderer:has(a[href="/premium"]), ytd-guide-section-renderer:has(a[href^="https://music.youtube.com"]), ytd-guide-section-renderer:has(a[href^="https://www.youtubekids.com"])',
-  );
+  const filterGuide = config.hideExplore || config.hideMoreFromYouTube;
+  if (filterGuide) {
+    const standalone =
+      'ytd-guide-section-renderer:not(:has(ytd-guide-collapsible-section-entry-renderer, a[href="/"], a[href="/feed/you"], a[href="/feed/subscriptions"]))';
+    const target = ':is(ytd-guide-entry-renderer, ' + standalone + ')';
+    hide(
+      config.hideExplore,
+      target +
+        ':has(a:is([href="/feed/trending"], [href="/feed/explore"], [href="/feed/storefront"], [href^="/feed/storefront?"], [href="/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ"], [href="/channel/UC4R8DWoMoI7CAwX8_LjQHig"], [href="/gaming"], [href="/podcasts"], [href="/playables"]))',
+    );
+    hide(
+      config.hideMoreFromYouTube,
+      target +
+        ':has(a:is([href^="https://www.youtube.com/premium"], [href="/premium"], [href^="https://music.youtube.com"], [href^="https://www.youtubekids.com"], [href="/labs"]))',
+    );
+    hide(true, standalone + ':has([data-userscript-guide-heading])');
+  }
   hide(
     config.hideReportHistory,
     'ytd-guide-entry-renderer:has(a[href^="/reporthistory"]), ytd-guide-entry-renderer:has(a[href^="https://www.youtube.com/reporthistory"])',
@@ -479,9 +486,25 @@
     titlePatterns.length > 0 ||
     blockedChannels.size > 0 ||
     config.filterMinDuration > 0;
-  const brandCards = config.replaceTitles || config.replaceThumbnails;
-  // marker is only set by enabled features
-  hide(true, '[data-userscript-hidden]');
+  const brandThumbnails = config.replaceThumbnails && !config.hideThumbnails;
+  const brandCards = config.replaceTitles || brandThumbnails;
+  const cardSelector =
+    'ytd-video-renderer, ytd-rich-grid-media, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model';
+  const dirtyCards = new Set();
+  function collectCards(root) {
+    for (const card of root.querySelectorAll(cardSelector))
+      dirtyCards.add(card);
+  }
+  hide(
+    filterCards || config.hideMostRelevant || config.blockShorts,
+    '[data-userscript-hidden]',
+  );
+  hide(
+    filterCards,
+    'ytd-rich-item-renderer:has(:is(' +
+      cardSelector +
+      ')[data-userscript-hidden])',
+  );
   if (
     config.gridItemsPerRow > 0 ||
     config.blockAds ||
@@ -508,9 +531,7 @@
   // native css has no text selector for headings and filter chips
   const guideHeaders = '#header, #header-heading, #guide-section-title';
   const textSelector = [
-    config.hideExplore || config.hideMoreFromYouTube
-      ? 'ytd-guide-section-renderer :is(' + guideHeaders + ')'
-      : '',
+    filterGuide ? 'ytd-guide-section-renderer :is(' + guideHeaders + ')' : '',
     config.hideMostRelevant
       ? ':is(ytd-rich-shelf-renderer, ytm-rich-shelf-renderer) :is(#title, h2)'
       : '',
@@ -522,31 +543,28 @@
     .join(', ');
   function cleanText(element) {
     const label = element.textContent.trim().toLowerCase();
-    const section = element.closest('ytd-guide-section-renderer');
-    if (section && element.matches(guideHeaders)) {
-      if (
+    if (filterGuide && element.matches(guideHeaders)) {
+      element.toggleAttribute(
+        'data-userscript-guide-heading',
         (config.hideExplore && ['explore', 'entdecken'].includes(label)) ||
-        (config.hideMoreFromYouTube &&
-          ['more from youtube', 'mehr von youtube'].includes(label))
-      ) {
-        section.setAttribute('data-userscript-hidden', '');
-      } else if (
-        element.id === 'header-heading' ||
-        element.id === 'guide-section-title'
-      )
-        section.removeAttribute('data-userscript-hidden');
+          (config.hideMoreFromYouTube &&
+            ['more from youtube', 'mehr von youtube'].includes(label)),
+      );
     } else if (config.hideMostRelevant && element.matches('#title, h2')) {
       const shelf = element.closest(
         'ytd-rich-section-renderer, ytm-rich-shelf-renderer',
       );
-      if (shelf)
-        shelf.toggleAttribute(
+      if (shelf) {
+        const hidden = shelf.hasAttribute('data-userscript-hidden');
+        const nowHidden = shelf.toggleAttribute(
           'data-userscript-hidden',
           !!(
             location.pathname === '/feed/subscriptions' ||
             shelf.closest('ytd-browse[page-subtype="subscriptions"]')
           ) && ['most relevant', 'am relevantesten'].includes(label),
         );
+        if (brandCards && hidden && !nowHidden) collectCards(shelf);
+      }
     } else if (config.blockShorts) {
       element.toggleAttribute('data-userscript-hidden', label === 'shorts');
     }
@@ -619,14 +637,8 @@
       config.sponsorBlock && config.sponsorCategories.length > 0;
     const quality = config.preferredQuality > 0;
     const trackVideo = theaterMode || skipSponsors || quality;
-    if (
-      !trackVideo &&
-      !textSelector &&
-      !config.blockShorts &&
-      !filterCards &&
-      !brandCards
-    )
-      return;
+    const cardWork = filterCards || brandCards;
+    if (!trackVideo && !textSelector && !cardWork) return;
     if (textSelector)
       document.querySelectorAll(textSelector).forEach(cleanText);
 
@@ -770,72 +782,114 @@
         api.setPlaybackQualityRange(choice, choice);
     }
 
-    // inner cards hold the data, rich items are the grid cells that must be hidden
-    const cardSelector =
-      'ytd-video-renderer, ytd-rich-grid-media, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model';
+    function apiRequest(path, service, onStart) {
+      return new Promise((resolve, reject) => {
+        const handle = GM.xmlHttpRequest({
+          method: 'GET',
+          url: 'https://' + config.sponsorServer + path,
+          timeout: 10000,
+          headers: { Accept: 'application/json' },
+          onload: resolve,
+          onerror: () => reject(new Error(service + ' request failed')),
+          ontimeout: () => reject(new Error(service + ' request timed out')),
+          onabort: () => reject(new Error(service + ' request cancelled')),
+        });
+        handle?.catch?.(reject);
+        onStart?.(handle);
+      });
+    }
+
     const cards = new WeakMap();
     const brandings = new Map();
     const brandingQueue = [];
     let brandingRequests = 0;
-    let dirtyCards = new Set();
+    const hiddenCards = [
+      config.hideRelatedVideos && relatedVideos,
+      (filterCards || config.hideMostRelevant) && '[data-userscript-hidden]',
+    ]
+      .filter(Boolean)
+      .join(', ');
 
-    function brandingRequest(path) {
-      return new Promise((resolve) => {
-        // 404 means no submissions, other failures are reported like skip segment failures
-        const finish = (text, error) => {
-          brandingRequests--;
-          brandingQueue.shift()?.();
-          error && console.warn('[YouTube DeArrow]', error);
-          try {
-            resolve(text ? JSON.parse(text) : null);
-          } catch {
-            console.warn('[YouTube DeArrow] invalid response');
-            resolve(null);
-          }
-        };
-        const run = () => {
-          brandingRequests++;
-          try {
-            GM.xmlHttpRequest({
-              method: 'GET',
-              url: 'https://' + config.sponsorServer + path,
-              timeout: 10000,
-              headers: { Accept: 'application/json' },
-              onload: (response) =>
-                response.status === 200
-                  ? finish(response.responseText)
-                  : finish(
-                      '',
-                      response.status !== 404 &&
-                        'DeArrow returned HTTP ' + response.status,
-                    ),
-              onerror: () => finish('', 'DeArrow request failed'),
-              ontimeout: () => finish('', 'DeArrow request timed out'),
-              onabort: () => finish(''),
-            })?.catch?.(() => {});
-          } catch (error) {
-            finish('', error.message);
-          }
-        };
-        // feeds can add dozens of cards at once
-        if (brandingRequests < 4) run();
-        else brandingQueue.push(run);
-      });
+    const watchedPaidCards = new WeakSet();
+    function canBrand(card) {
+      if (hiddenCards && card.closest(hiddenCards)) return false;
+      if (!config.hidePaidVideos) return true;
+      const paid = card.closest(paidVideos);
+      if (!paid) return true;
+      if (!watchedPaidCards.has(paid)) {
+        watchedPaidCards.add(paid);
+        const observer = new MutationObserver(() => {
+          if (paid.matches(paidVideos)) return;
+          observer.disconnect();
+          watchedPaidCards.delete(paid);
+          if (paid.matches(cardSelector)) dirtyCards.add(paid);
+          collectCards(paid);
+          flushCards();
+        });
+        observer.observe(paid, {
+          childList: true,
+          subtree: true,
+          attributeFilter: ['class'],
+        });
+      }
+      return false;
     }
 
-    function loadBranding(id) {
-      let task = brandings.get(id);
-      if (!task) {
-        task = config.sponsorHashing
-          ? hashPrefix(id)
-              .then((prefix) => brandingRequest('/api/branding/' + prefix))
-              .then((result) => result?.[id] || null)
-          : brandingRequest('/api/branding?videoID=' + id);
-        brandings.set(id, task);
+    function needsBranding(card, id) {
+      return card.isConnected && cardId(card) === id && canBrand(card);
+    }
+
+    async function fetchBranding(id, entry) {
+      const queued = brandingRequests >= 4;
+      if (queued) await new Promise((resume) => brandingQueue.push(resume));
+      else brandingRequests++;
+      try {
+        if (
+          queued &&
+          ![...entry.cards].some((card) => needsBranding(card, id))
+        ) {
+          if (brandings.get(id) === entry) brandings.delete(id);
+          return;
+        }
+        const path = config.sponsorHashing
+          ? '/api/branding/' + (await hashPrefix(id))
+          : '/api/branding?videoID=' + id;
+        const response = await apiRequest(path, 'DeArrow');
+        if (response.status === 404) return null;
+        if (response.status !== 200)
+          throw new Error('DeArrow returned HTTP ' + response.status);
+        const result = JSON.parse(response.responseText);
+        return config.sponsorHashing ? result?.[id] || null : result;
+      } catch (error) {
+        entry.retryAt = Date.now() + 15000;
+        console.warn('[YouTube DeArrow]', error.message);
+      } finally {
+        entry.cards = null;
+        const next = brandingQueue.shift();
+        if (next) next();
+        else brandingRequests--;
+      }
+    }
+
+    function requestBranding(card, state) {
+      const { id } = state;
+      let entry = brandings.get(id);
+      if (entry?.retryAt && Date.now() < entry.retryAt) return;
+      if (!entry || entry.retryAt) {
+        entry = { cards: new Set([card]) };
+        brandings.set(id, entry);
+        entry.task = fetchBranding(id, entry);
         if (brandings.size > 500)
           brandings.delete(brandings.keys().next().value);
-      }
-      return task;
+      } else entry.cards?.add(card);
+      state.pending = true;
+      void entry.task.then((branding) => {
+        state.pending = false;
+        if (cards.get(card) !== state || branding === undefined) return;
+        if (branding && !needsBranding(card, id)) return;
+        state.processed = true;
+        if (branding) applyBranding(card, state, branding);
+      });
     }
 
     function cardId(card) {
@@ -846,27 +900,10 @@
       );
     }
 
-    function titleNode(card) {
-      const title = card.querySelector(
-        '#video-title, .ytLockupMetadataViewModelTitle',
-      );
-      if (!title) return null;
-      const walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode())
-        if (walker.currentNode.data.trim()) return walker.currentNode;
-      return null;
-    }
+    const titleSelector = '#video-title, .ytLockupMetadataViewModelTitle';
 
-    function applyBranding(card, id, branding) {
-      const state = cards.get(card);
-      // yt can recycle a card by changing only its link, so check the dom instead of the cached id
-      if (
-        !branding ||
-        state?.id !== id ||
-        !card.isConnected ||
-        cardId(card) !== id
-      )
-        return;
+    function applyBranding(card, state, branding) {
+      const { id } = state;
       const title = branding.titles?.[0];
       // top submission is the original when the community kept the real title
       if (
@@ -876,15 +913,24 @@
         (title.locked || title.votes >= 0) &&
         title.title
       ) {
-        const text = title.title.replace(/(^|\s)>(\S)/g, '$1$2');
-        const node = titleNode(card);
-        state.applied = text;
-        // edit the text node yt owns so its later updates still replace the title
-        if (node && node.data !== text) node.data = text;
+        const text = title.title.replace(/(^|\s)>(\S)/g, '$1$2').trim();
+        const root = card.querySelector(titleSelector);
+        if (root && text && root.textContent.trim() !== text) {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          state.edits = [];
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!node.data.trim()) continue;
+            const replacement = state.edits.length ? '' : text;
+            state.edits.push({ node, original: node.data, replacement });
+            node.data = replacement;
+          }
+          state.applied = text;
+        }
       }
       const thumbnail = branding.thumbnails?.[0];
       const replaceThumbnail =
-        config.replaceThumbnails &&
+        brandThumbnails &&
         thumbnail &&
         !thumbnail.original &&
         (thumbnail.locked || thumbnail.votes >= 0) &&
@@ -893,7 +939,7 @@
         replaceThumbnail &&
         card.querySelector('ytd-thumbnail img, yt-thumbnail-view-model img');
       if (!img) {
-        if (replaceThumbnail) state.requested = false;
+        if (replaceThumbnail) state.processed = false;
         return;
       }
       const url =
@@ -902,91 +948,130 @@
         '&time=' +
         thumbnail.timestamp;
       const swap = () => {
-        if (cardId(card) !== id || img.getAttribute('src') === url) return;
+        if (cards.get(card) !== state) return;
+        if (!card.contains(img) || !needsBranding(card, id)) {
+          state.processed = false;
+          return;
+        }
+        if (img.getAttribute('src') === url) return;
+        state.thumbnail = {
+          img,
+          url,
+          src: img.getAttribute('src'),
+          srcset: img.getAttribute('srcset'),
+        };
         img.removeAttribute('srcset');
         img.src = url;
       };
       // service answers 204 until a thumbnail was generated, keep the original then
       const test = new Image();
       // yt only sets src once the card is visible and would overwrite an earlier swap
-      test.onload = () =>
-        img.getAttribute('src')
-          ? swap()
-          : img.addEventListener('load', swap, { once: true });
+      test.onload = () => {
+        if (cards.get(card) !== state) return;
+        if (img.getAttribute('src')) swap();
+        else img.addEventListener('load', swap, { once: true });
+      };
       test.src = url;
     }
 
-    function processCard(card) {
-      const id = cardId(card);
-      if (!id) return;
-      const text = titleNode(card)?.data.trim() || '';
-      let state = cards.get(card);
-      const changed = state?.id !== id;
-      if (changed)
-        cards.set(
-          card,
-          (state = { id, original: text, applied: '', requested: false }),
-        );
-      else if (text && text !== state.applied && text !== state.original) {
-        state.original = text;
-        state.applied = '';
-        state.requested = false;
-      } else if (state.applied && text === state.original)
-        state.requested = false;
-      let hidden = false;
-      if (filterCards) {
+    function restoreBranding(card, state) {
+      for (const { node, original, replacement } of state.edits || [])
+        if (card.contains(node) && node.data === replacement)
+          node.data = original;
+      if (state.thumbnail) {
+        const { img, url, src, srcset } = state.thumbnail;
+        if (card.contains(img) && img.getAttribute('src') === url) {
+          if (srcset && !img.hasAttribute('srcset')) img.srcset = srcset;
+          img.src = src;
+        }
+      }
+    }
+
+    function filterCard(card, title) {
+      if (titlePatterns.some((pattern) => pattern.test(title))) return true;
+      if (blockedChannels.size) {
         const channel = card.querySelector(
           'ytd-channel-name a, #channel-name a, .ytContentMetadataViewModelMetadataRow:first-child .ytContentMetadataViewModelMetadataText',
         );
+        if (
+          channel &&
+          blockedChannels.has(channel.textContent.trim().toLowerCase())
+        )
+          return true;
         const handle = card
           .querySelector('a[href^="/@"]')
           ?.getAttribute('href')
           .slice(1)
           .split('/')[0];
-        const duration = card
-          .querySelector(
-            'ytd-thumbnail-overlay-time-status-renderer #text, yt-thumbnail-badge-view-model .ytBadgeShapeText',
-          )
-          ?.textContent.trim()
-          .match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
-        // filters match the youtube title, a dearrow replacement also lands in this observer
-        hidden =
-          titlePatterns.some((pattern) => pattern.test(state.original)) ||
-          (!!channel &&
-            blockedChannels.has(channel.textContent.trim().toLowerCase())) ||
-          (!!handle &&
-            blockedChannels.has(decodeURIComponent(handle).toLowerCase())) ||
-          (!!duration &&
-            (duration[1] || 0) * 3600 + duration[2] * 60 + +duration[3] <
-              config.filterMinDuration);
-        (card.closest('ytd-rich-item-renderer') || card).toggleAttribute(
+        if (handle) {
+          try {
+            if (blockedChannels.has(decodeURIComponent(handle).toLowerCase()))
+              return true;
+          } catch {}
+        }
+      }
+      if (!config.filterMinDuration) return false;
+      const duration = card
+        .querySelector(
+          'ytd-thumbnail-overlay-time-status-renderer #text, yt-thumbnail-badge-view-model .ytBadgeShapeText',
+        )
+        ?.textContent.trim()
+        .match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
+      return (
+        !!duration &&
+        (duration[1] || 0) * 3600 + duration[2] * 60 + +duration[3] <
+          config.filterMinDuration
+      );
+    }
+
+    function processCard(card) {
+      if (!card.isConnected) return;
+      const id = cardId(card);
+      let state = cards.get(card);
+      if (state && state.id !== id) {
+        restoreBranding(card, state);
+        cards.delete(card);
+        state = null;
+      }
+      if (!id) {
+        if (filterCards) card.removeAttribute('data-userscript-hidden');
+        return;
+      }
+      const text = card.querySelector(titleSelector)?.textContent.trim() || '';
+      if (!state) {
+        state = { id, original: text };
+        cards.set(card, state);
+      } else if (text !== (state.applied || state.original)) {
+        state.original = text;
+        state.applied = '';
+        state.edits = null;
+        state.processed = false;
+      }
+      if (filterCards)
+        card.toggleAttribute(
           'data-userscript-hidden',
-          hidden,
+          filterCard(card, state.original),
         );
-      }
-      if (brandCards && !hidden && !state.requested) {
-        state.requested = true;
-        void loadBranding(id).then((branding) =>
-          applyBranding(card, id, branding),
-        );
-      }
+      if (brandCards && !state.pending && !state.processed && canBrand(card))
+        requestBranding(card, state);
     }
 
     function flushCards() {
-      const pending = dirtyCards;
-      dirtyCards = new Set();
-      pending.forEach(processCard);
+      dirtyCards.forEach(processCard);
+      dirtyCards.clear();
+    }
+
+    function currentVideo() {
+      if (!player?.isConnected || player.closest('.ad-showing')) return false;
+      const root = player.closest('#movie_player, #shorts-player');
+      const loaded = (root?.wrappedJSObject || root)?.getVideoData?.()
+        ?.video_id;
+      return !loaded || loaded === videoId;
     }
 
     function playback(event) {
       // ads play in the same video element, their times must not trigger skips or the one time highlight notice
-      if (
-        !player ||
-        player.paused ||
-        player.ended ||
-        player.closest('.ad-showing')
-      )
-        return;
+      if (!player || player.paused || player.ended || !currentVideo()) return;
       const time = player.currentTime;
       if (time < previousTime || event.type === 'seeking') index = 0;
       while (
@@ -1015,7 +1100,7 @@
         notify({
           title: 'Highlight at ' + durationString(time) + ' (jump)',
           onclick: () => {
-            if (videoId === currentId && player?.isConnected)
+            if (videoId === currentId && currentVideo())
               player.currentTime = time;
           },
         });
@@ -1059,20 +1144,8 @@
               categories;
           }
           if (revision !== generation) return;
-          const response = await new Promise((resolve, reject) => {
-            request = GM.xmlHttpRequest({
-              method: 'GET',
-              url: 'https://' + config.sponsorServer + path,
-              timeout: 10000,
-              headers: { Accept: 'application/json' },
-              onload: resolve,
-              onerror: () => reject(new Error('SponsorBlock request failed')),
-              ontimeout: () =>
-                reject(new Error('SponsorBlock request timed out')),
-              onabort: () =>
-                reject(new Error('SponsorBlock request cancelled')),
-            });
-            request?.catch?.(reject);
+          const response = await apiRequest(path, 'SponsorBlock', (handle) => {
+            request = handle;
           });
           if (revision !== generation) return;
           request = null;
@@ -1144,7 +1217,6 @@
       }
     }
 
-    const cardWork = filterCards || brandCards;
     new MutationObserver((mutations) => {
       let updateTheater = false;
       let nextPlayer = null;
@@ -1153,19 +1225,18 @@
           mutation.target.nodeType === 1
             ? mutation.target
             : mutation.target.parentElement;
-        const textElement = textSelector && textParent?.closest(textSelector);
-        if (textElement) cleanText(textElement);
         if (cardWork) {
           const card = textParent?.closest(cardSelector);
           if (card) dirtyCards.add(card);
         }
+        if (mutation.type === 'attributes') continue;
+        const textElement = textSelector && textParent?.closest(textSelector);
+        if (textElement) cleanText(textElement);
         for (const node of mutation.addedNodes) {
           if (node.nodeType !== 1) continue;
           if (cardWork) {
             if (node.matches(cardSelector)) dirtyCards.add(node);
-            if (node.firstElementChild)
-              for (const card of node.querySelectorAll(cardSelector))
-                dirtyCards.add(card);
+            if (node.firstElementChild) collectCards(node);
           }
           if (textSelector) {
             if (node.matches(textSelector)) cleanText(node);
@@ -1198,11 +1269,10 @@
       childList: true,
       subtree: true,
       characterData: !!textSelector || cardWork,
+      ...(cardWork && { attributeFilter: ['href'] }),
     });
     if (cardWork) {
-      document
-        .querySelectorAll(cardSelector)
-        .forEach((card) => dirtyCards.add(card));
+      collectCards(document);
       flushCards();
     }
 

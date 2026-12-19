@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitch Script
 // @namespace    nohuto/userscripts
-// @version      0.1.1
+// @version      0.1.2
 // @description  Make Twitch usable
 // @author       nohuto
 // @license      AGPL-3.0-or-later
@@ -213,10 +213,10 @@
           IsShowingAd: false,
           IsMidroll: false,
           CleanPlaylistCount: 0,
+          Poll: 0,
+          LatestPlaylist: 0,
           PendingAdEndAt: 0,
-          IsStrippingAdSegments: false,
           BackupSessions: Object.create(null),
-          ActiveBackupPlayerType: null,
           UsedBackup: false,
         };
       }
@@ -356,12 +356,20 @@
                 url.endsWith('.m3u8') ||
                 url.includes('.m3u8?'))
             ) {
+              const info = StreamInfosByUrl[url];
+              const poll = info && ++info.Poll;
               const response = await realFetch(url, options);
-              return response.status === 200
-                ? new Response(
-                    await processM3U8(url, await response.text(), realFetch),
-                  )
-                : response;
+              if (!info || response.status !== 200) return response;
+              const playlist = await response.text();
+              const result = await processM3U8(
+                info,
+                playlist,
+                realFetch,
+                poll,
+                info.Urls[url],
+                options?.signal,
+              );
+              return new Response(result);
             }
             if (
               url.includes('/channel/hls/') &&
@@ -378,9 +386,23 @@
                 let streamInfo = StreamInfos[channelName];
                 const cachedVariantUrl =
                   streamInfo && Object.keys(streamInfo.Urls)[0];
-                cachedVariantUrl &&
-                  (await realFetch(cachedVariantUrl)).status !== 200 &&
-                  (streamInfo = null);
+                if (cachedVariantUrl) {
+                  try {
+                    const timeout = AbortSignal.timeout(2000);
+                    const signal = options?.signal
+                      ? AbortSignal.any([options.signal, timeout])
+                      : timeout;
+                    const probe = await realFetch(cachedVariantUrl, { signal });
+                    if (
+                      probe.status !== 200 ||
+                      !/^#EXTM3U\r?\n/.test(await probe.text())
+                    )
+                      streamInfo = null;
+                  } catch {
+                    options?.signal?.throwIfAborted();
+                    streamInfo = null;
+                  }
+                }
                 if (!streamInfo) {
                   StreamInfos[channelName] = streamInfo = createStreamInfo(
                     channelName,
@@ -415,9 +437,10 @@
       function hasAdTags(textStr) {
         return AdSignifiers.some((s) => s && textStr.includes(s));
       }
-      function stripAdSegments(textStr, streamInfo) {
+      function stripAdSegments(textStr) {
         const now = Date.now();
         let hasStrippedAdSegments = false;
+        let liveEdge = false;
         let inCueOut = false;
         const lines = textStr.split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {
@@ -429,15 +452,14 @@
           line.startsWith('#EXT-X-DATERANGE') &&
             line.includes('"twitch-stitched-ad"') &&
             (lines[i] = '');
-          const isLiveSegment = line.includes(',live');
-          if (
-            i < lines.length - 1 &&
-            line.startsWith('#EXTINF') &&
-            (!isLiveSegment ||
-              inCueOut ||
-              AdSegmentURLPatterns.some((p) => lines[i + 1].includes(p)))
-          ) {
-            AdSegmentCache.set(lines[i + 1], now);
+          if (line.startsWith('#EXTINF:') && lines[i + 1]) {
+            const uri = lines[i + 1];
+            liveEdge =
+              line.includes(',live') &&
+              !inCueOut &&
+              !AdSegmentURLPatterns.some((p) => uri.includes(p));
+            if (liveEdge) continue;
+            AdSegmentCache.set(uri, now);
             hasStrippedAdSegments = true;
           } else if (line.startsWith('#EXT-X-PART:')) {
             const partUriMatch = line.match(UriAttributeRegex);
@@ -472,15 +494,11 @@
             }
           }
         }
-        !hasStrippedAdSegments &&
-          hasAdTags(textStr) &&
-          (hasStrippedAdSegments = true);
-        if (hasStrippedAdSegments)
+        if (hasStrippedAdSegments && !liveEdge)
           for (let i = 0; i < lines.length; i++)
             (lines[i].startsWith('#EXT-X-TWITCH-PREFETCH:') ||
               lines[i].startsWith('#EXT-X-PRELOAD-HINT:')) &&
               (lines[i] = '');
-        streamInfo.IsStrippingAdSegments = hasStrippedAdSegments;
         if (now - AdSegmentCachePrunedAt > 6e4) {
           AdSegmentCachePrunedAt = now;
           AdSegmentCache.forEach((value, key, map) => {
@@ -494,7 +512,7 @@
             }
           }
         }
-        return lines.join('\n');
+        return { playlist: lines.join('\n'), liveEdge };
       }
       function getStreamUrlForResolution(encodingsM3u8, resolutionInfo) {
         const [targetWidth, targetHeight] =
@@ -523,69 +541,97 @@
         }
         return matchedResolutionUrl || closestResolutionUrl;
       }
-      async function getCleanBackup(streamInfo, resolution, realFetch) {
+      async function getCleanBackup(streamInfo, resolution, realFetch, caller) {
         // new sessions often start with their own preroll, so each type keeps one session per break, checked in parallel,
         // its variant follows the rendition the player currently requests, a slow lookup must not hold the player playlist
-        const deadline = new Promise((resolve) =>
-          setTimeout(resolve, 2e3, null),
-        );
+        const controller = new AbortController();
+        const signal = caller
+          ? AbortSignal.any([controller.signal, caller])
+          : controller.signal;
+        let timer;
+        const deadline = new Promise((resolve) => {
+          timer = setTimeout(resolve, 2000, null);
+        });
         // lookups can outlive the deadline and the break, so they only write to the sessions of this break
         const sessions = streamInfo.BackupSessions;
-        const playlists = await Promise.all(
-          BackupPlayerTypes.map((playerType) =>
-            Promise.race([
-              deadline,
-              (async () => {
-                try {
-                  let encodings = sessions[playerType];
-                  if (encodings === void 0) {
-                    // null while the lookup runs, kept for the rest of the break when twitch gives this type no token or master
-                    sessions[playerType] = null;
-                    const tokenResponse = await getAccessToken(
-                      streamInfo.ChannelName,
-                      playerType,
-                    );
-                    const token =
-                      tokenResponse.status === 200
-                        ? (await tokenResponse.json())?.data
-                            ?.streamPlaybackAccessToken
-                        : null;
-                    if (!token) return null;
-                    const usherUrl = new URL(streamInfo.UsherUrl);
-                    usherUrl.searchParams.set('sig', token.signature);
-                    usherUrl.searchParams.set('token', token.value);
-                    const encodingsResponse = await realFetch(usherUrl.href);
-                    if (encodingsResponse.status !== 200) return null;
-                    encodings = sessions[playerType] =
-                      await encodingsResponse.text();
-                  }
-                  const variantUrl =
-                    encodings &&
-                    getStreamUrlForResolution(encodings, resolution);
-                  if (!variantUrl) return null;
-                  const response = await realFetch(variantUrl);
-                  const text =
-                    response.status === 200 ? await response.text() : '';
-                  return text && !hasAdTags(text) ? text : null;
-                } catch {
-                  // lookup that threw (network error, gql timeout) is retried on the next poll
-                  sessions[playerType] === null && delete sessions[playerType];
-                  return null;
-                }
-              })(),
-            ]),
-          ),
+        async function readPlaylist(playerType) {
+          try {
+            let encodings = sessions[playerType];
+            if (encodings === void 0) {
+              // null while the lookup runs, kept for the rest of the break when twitch gives this type no token or master
+              sessions[playerType] = null;
+              const tokenResponse = await getAccessToken(
+                streamInfo.ChannelName,
+                playerType,
+              );
+              const token =
+                tokenResponse.status === 200
+                  ? (await tokenResponse.json())?.data
+                      ?.streamPlaybackAccessToken
+                  : null;
+              if (!token) return null;
+              signal.throwIfAborted();
+              const usherUrl = new URL(streamInfo.UsherUrl);
+              usherUrl.searchParams.set('sig', token.signature);
+              usherUrl.searchParams.set('token', token.value);
+              const encodingsResponse = await realFetch(usherUrl.href, {
+                signal,
+              });
+              if (encodingsResponse.status !== 200) return null;
+              encodings = sessions[playerType] = await encodingsResponse.text();
+            }
+            const variantUrl =
+              encodings && getStreamUrlForResolution(encodings, resolution);
+            if (!variantUrl) return null;
+            const response = await realFetch(variantUrl, { signal });
+            const text = response.status === 200 ? await response.text() : '';
+            if (
+              !/^#EXTM3U\r?\n/.test(text) ||
+              !/^#EXTINF:\d[^\n]*\n[^#\s<]/m.test(text) ||
+              hasAdTags(text) ||
+              /^#EXTINF:[^\n]*,ad\b/im.test(text) ||
+              AdSegmentURLPatterns.some((p) => text.includes(p))
+            )
+              return null;
+            return text;
+          } catch {
+            // lookup that threw (network error, gql timeout) is retried on the next poll
+            sessions[playerType] === null && delete sessions[playerType];
+            return null;
+          }
+        }
+        const playlists = BackupPlayerTypes.map((playerType) =>
+          Promise.race([deadline, readPlaylist(playerType)]),
         );
-        const index = playlists.findIndex(Boolean);
-        return index < 0
-          ? null
-          : { playerType: BackupPlayerTypes[index], m3u8: playlists[index] };
+        try {
+          for (const [index, pending] of playlists.entries()) {
+            const m3u8 = await pending;
+            if (m3u8) return { playerType: BackupPlayerTypes[index], m3u8 };
+          }
+          return null;
+        } finally {
+          clearTimeout(timer);
+          controller.abort();
+        }
       }
-      async function processM3U8(url, textStr, realFetch) {
-        const streamInfo = StreamInfosByUrl[url];
-        if (!streamInfo) return textStr;
+      async function processM3U8(
+        streamInfo,
+        textStr,
+        realFetch,
+        poll,
+        currentResolution,
+        signal,
+      ) {
+        signal?.throwIfAborted();
+        if (poll < streamInfo.LatestPlaylist)
+          return hasAdTags(textStr)
+            ? stripAdSegments(textStr).playlist
+            : textStr;
+        streamInfo.LatestPlaylist = poll;
         const now = Date.now();
         streamInfo.LastSeenAt = now;
+        let backupType;
+        let waitingForLive = false;
         // clean playlist this old ends the break even when ad tags flicker in between
         const adEndWaitMs = 12e3;
         if (hasAdTags(textStr)) {
@@ -594,29 +640,23 @@
           streamInfo.CleanPlaylistCount = 0;
           streamInfo.IsMidroll =
             textStr.includes('"MIDROLL"') || textStr.includes('"midroll"');
-          if (!streamInfo.IsShowingAd) {
-            streamInfo.IsShowingAd = true;
-            postMessage({
-              key: 'UpdateAdBlockBanner',
-              isMidroll: streamInfo.IsMidroll,
-              hasAds: streamInfo.IsShowingAd,
-              isStrippingAdSegments: false,
-            });
-          }
-          // backup with ads would replace live segments with another ad, so the own stream stays when none is clean,
-          // audio only has no rendition to follow
-          const currentResolution = streamInfo.Urls[url];
-          let backup =
+          streamInfo.IsShowingAd = true;
+          const primary = stripAdSegments(textStr);
+          const backup =
+            (!primary.liveEdge || streamInfo.UsedBackup) &&
             currentResolution &&
-            (await getCleanBackup(streamInfo, currentResolution, realFetch));
-          // break can end while the lookup runs, a late backup would switch timelines without the resync at its end
-          streamInfo.IsShowingAd || (backup = null);
-          streamInfo.ActiveBackupPlayerType = backup?.playerType || null;
-          if (backup) {
-            textStr = backup.m3u8;
-            streamInfo.UsedBackup = true;
-          }
-          textStr = stripAdSegments(textStr, streamInfo);
+            (await getCleanBackup(
+              streamInfo,
+              currentResolution,
+              realFetch,
+              signal,
+            ));
+          signal?.throwIfAborted();
+          if (poll !== streamInfo.LatestPlaylist) return primary.playlist;
+          backupType = backup?.playerType;
+          waitingForLive = !backup && !primary.liveEdge;
+          if (backup) streamInfo.UsedBackup = true;
+          textStr = backup?.m3u8 || primary.playlist;
         } else if (streamInfo.IsShowingAd) {
           streamInfo.PendingAdEndAt ||= now;
           streamInfo.CleanPlaylistCount++;
@@ -627,8 +667,6 @@
           ) {
             const usedBackup = streamInfo.UsedBackup;
             streamInfo.IsShowingAd = false;
-            streamInfo.IsStrippingAdSegments = false;
-            streamInfo.ActiveBackupPlayerType = null;
             streamInfo.UsedBackup = false;
             streamInfo.BackupSessions = Object.create(null);
             streamInfo.CleanPlaylistCount = 0;
@@ -640,13 +678,13 @@
                 key: 'PauseResumePlayer',
               });
           }
-        }
+        } else return textStr;
         postMessage({
           key: 'UpdateAdBlockBanner',
           isMidroll: streamInfo.IsMidroll,
-          hasAds: streamInfo.IsShowingAd,
-          isStrippingAdSegments: streamInfo.IsStrippingAdSegments,
-          activeBackupPlayerType: streamInfo.ActiveBackupPlayerType,
+          hasAds: waitingForLive || !!backupType,
+          waitingForLive,
+          activeBackupPlayerType: backupType,
         });
         return textStr;
       }
@@ -736,6 +774,10 @@
         const playerRootDiv = cachedPlayerRootDiv;
         if (playerRootDiv != null) {
           let adBlockDiv = playerRootDiv.querySelector('.tas-adblock-overlay');
+          if (!data.hasAds) {
+            if (adBlockDiv) adBlockDiv.style.display = 'none';
+            return;
+          }
           if (adBlockDiv == null) {
             adBlockDiv = document.createElement('div');
             adBlockDiv.className = 'tas-adblock-overlay';
@@ -745,19 +787,18 @@
             adBlockDiv.P = adBlockDiv.querySelector('p');
             playerRootDiv.appendChild(adBlockDiv);
           }
-          const bannerText =
-            'Blocking' +
-            (data.isMidroll ? ' midroll' : '') +
-            ' ads' +
-            (data.isStrippingAdSegments ? ' (stripping)' : '') +
-            (data.activeBackupPlayerType
-              ? ' (' + data.activeBackupPlayerType + ')'
-              : '');
+          const bannerText = data.waitingForLive
+            ? 'Ads blocked - Waiting for live video'
+            : 'Blocking' +
+              (data.isMidroll ? ' midroll' : '') +
+              ' ads' +
+              (data.activeBackupPlayerType
+                ? ' (' + data.activeBackupPlayerType + ')'
+                : '');
           adBlockDiv.P.textContent !== bannerText &&
             (adBlockDiv.P.textContent = bannerText);
-          const display = data.hasAds ? 'block' : 'none';
-          adBlockDiv.style.display !== display &&
-            (adBlockDiv.style.display = display);
+          if (adBlockDiv.style.display !== 'block')
+            adBlockDiv.style.display = 'block';
         }
       }
       function getPlayer() {
@@ -1093,11 +1134,21 @@
       button.click();
     }
   }
-  function markHighlight(highlight) {
-    highlight.toggleAttribute(
-      'data-nh-highlight',
-      !!highlight.querySelector(highlightSelector),
-    );
+  const observedHighlights = new WeakSet();
+  function watchHighlight(highlight) {
+    if (observedHighlights.has(highlight)) return;
+    observedHighlights.add(highlight);
+    const update = () =>
+      highlight.toggleAttribute(
+        'data-nh-highlight',
+        !!highlight.querySelector(highlightSelector),
+      );
+    update();
+    new MutationObserver(update).observe(highlight, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['class', 'data-test-selector'],
+    });
   }
   function markSection(section) {
     // collapsed side nav sections only differ by localized labels, react props carry the section id
@@ -1120,7 +1171,7 @@
       : match.classList.contains('text-fragment')
         ? addEmotes(match)
         : match.classList.contains('community-highlight')
-          ? markHighlight(match)
+          ? watchHighlight(match)
           : match.classList.contains('side-nav-section')
             ? markSection(match)
             : match.matches(noticeSelector)
@@ -1129,10 +1180,6 @@
   }
   function processAddedElement(element) {
     if (element.nodeType !== 1) return;
-    // highlight contents and gate buttons can render inside an existing wrapper
-    const highlight =
-      highlightSelector && element.closest('.community-highlight');
-    highlight && markHighlight(highlight);
     (element.tagName === 'BUTTON' || element.hasAttribute('data-a-target')) &&
       dismissGate(element);
     if (!addedSelector) return;
@@ -1149,7 +1196,7 @@
     // expanded and collapsed story controls have different wrappers with their own margins
     hide(
       config.hideStories,
-      '[class*="storiesLeftNavSection"], [data-a-target="side-nav-stories"], #side-nav div:has(> button):has(> button [aria-label="Open stories"], > button [aria-label$="channels with unread Stories" i]), #side-nav div:has(> div > button > [class*="storiesLeftNavSectionCollapsedButton"]), .common-centered-column div:has(> .scrollable-area [class*="avatarHaloContainer--"])',
+      '#side-nav [class*="storiesLeftNavSection"], [data-a-target="side-nav-stories"], #side-nav div:has(> button):has(> button [aria-label="Open stories"], > button [aria-label$="channels with unread Stories" i]), #side-nav div:has(> div > button > [class*="storiesLeftNavSectionCollapsedButton"]), .common-centered-column div:has(> .scrollable-area [class*="avatarHaloContainer--"])',
     );
     hide(
       config.hideRecommendedCategories,
@@ -1320,7 +1367,14 @@
           } else
             mutation.attributeName === 'disabled' &&
               dismissGate(mutation.target);
-        else for (const node of mutation.addedNodes) processAddedElement(node);
+        else {
+          if (
+            highlightSelector &&
+            mutation.target.classList?.contains('community-highlight')
+          )
+            watchHighlight(mutation.target);
+          for (const node of mutation.addedNodes) processAddedElement(node);
+        }
     }).observe(document.documentElement, {
       childList: true,
       subtree: true,

@@ -189,6 +189,11 @@ Hides 'Shorts' shelves, cards, tabs, sidebar entries, and redirects `/shorts/` p
 
 The sidebar (YouTube calls it the "guide").
 
+On layouts that have everything under "More":
+
+- `hideExplore` hides discovery links
+- `hideMoreFromYouTube` hides YouTube products. 
+
 ![](assets/youtube/guide.png?raw=true)
 
 ### feeds
@@ -259,7 +264,7 @@ Removes page transitions/animations outside the player (cosmetic), but causes +~
 
 ### blockAds
 
-Removes video ads from live streams by swapping in an ad free backup stream (up to 360p for `autoplay`) when Twitch has one, otherwise the ad segments are blanked and the stream continues once the ad ends.
+Uses an ad-free backup during a live break whenever theres one available (up to 360p for `autoplay`). If no source has playable live video, the player can run out of buffered footage, it then shows "Waiting for live video" until a usable stream returns.
 
 VOD ads are answered with Twitchs own "no ad" response.
 
