@@ -2,6 +2,16 @@
 
 Each feature can be changed via the `config` object, which has main & sub settings, whenever the main is disabled, all sub settings won't be used. You can use these scripts via e.g. [violentmonkey](https://github.com/Violentmonkey/Violentmonkey) (`New > New from file > Save & Close`, or raw URLs & `Install from URL`).
 
+## URLs
+
+```powershell
+# Twitch
+https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/src/twitch.user.js
+
+# YT
+https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/src/youtube.user.js
+```
+
 <details>
 <summary>Overview:</summary>
 
@@ -63,14 +73,6 @@ Each feature can be changed via the `config` object, which has main & sub settin
   - [compactChat](#compactchat)
 
 </details>
-
-## URLs
-
-```powershell
-https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/twitch.js
-
-https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/youtube.js
-```
 
 ## YouTube
 
