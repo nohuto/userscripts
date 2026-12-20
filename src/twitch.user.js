@@ -808,8 +808,8 @@
           const bannerText =
             placement +
             (data.waitingForLive
-              ? ' · Waiting for live video'
-              : ' · Blocking (' + data.activeBackupPlayerType + ')');
+              ? ' - Waiting for live video'
+              : ' - Blocking (' + data.activeBackupPlayerType + ')');
           adBlockDiv.P.textContent !== bannerText &&
             (adBlockDiv.P.textContent = bannerText);
           if (adBlockDiv.style.display !== 'block')
