@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Script
 // @namespace    nohuto/userscripts
-// @version      0.1.2
+// @version      0.1.3
 // @description  Make YouTube usable
 // @author       nohuto
 // @license      AGPL-3.0-or-later
@@ -19,6 +19,7 @@
   //
   // Settings
   //
+  // prettier-ignore
   const config = {
     //
     // Ads, video ads & sponsored cards in feeds, search and on watch pages, merch/product shelves, paid promotion label & download buttons
@@ -39,36 +40,36 @@
     // SponsorBlock, skips community submitted segments
     //
     sponsorBlock: true, // bool
-    sponsorCategories: [
-      'preview',
-      'sponsor',
-      'outro',
-      'music_offtopic',
-      'selfpromo',
-      'poi_highlight',
-      'interaction',
-      'intro',
-    ], // string[] (sponsor, selfpromo, interaction, intro, outro, preview, hook, filler, music_offtopic, poi_highlight, [] = none)
-    sponsorMinVotes: -2, // number (minimum segment votes, negatives allowed)
-    sponsorNotifications: true, // bool (notices inside the player)
-    sponsorHashing: true, // bool (true sends a hash prefix, false sends the video id, also used by deArrow)
-    sponsorServer: 'sponsor.ajay.app', // string (api hostname without scheme/path, also used by deArrow)
+      sponsorCategories: [
+        'preview',
+        'sponsor',
+        'outro',
+        'music_offtopic',
+        'selfpromo',
+        'poi_highlight',
+        'interaction',
+        'intro',
+      ], // string[] (sponsor, selfpromo, interaction, intro, outro, preview, hook, filler, music_offtopic, poi_highlight, [] = none)
+      sponsorMinVotes: -2, // number (minimum segment votes, negatives allowed)
+      sponsorNotifications: true, // bool (notices inside the player)
+      sponsorHashing: true, // bool (true sends a hash prefix, false sends the video id, also used by deArrow)
+      sponsorServer: 'sponsor.ajay.app', // string (api hostname without scheme/path, also used by deArrow)
 
     //
     // DeArrow, community titles & thumbnails on video cards
     //
     deArrow: true, // bool
-    replaceTitles: true, // bool (titles)
-    replaceThumbnails: true, // bool (thumbnails)
+      replaceTitles: true, // bool (titles)
+      replaceThumbnails: true, // bool (thumbnails)
 
     //
     // Video filters, hide video cards
     //
     filterVideos: true, // bool
-    hidePaidVideos: true, // bool (members only/members first & buy/rent videos)
-    filterTitles: [], // string[] (case insensitive regex sources matched against titles, e.g. ['giveaway', 'reaction'])
-    filterChannels: [], // string[] (channel names or @handles, case insensitive)
-    filterMinDuration: 0, // number (seconds, hides shorter videos, 0 = off)
+      hidePaidVideos: true, // bool (members only/members first & buy/rent videos)
+      filterTitles: [], // string[] (case insensitive regex sources matched against titles, e.g. ['giveaway', 'reaction'])
+      filterChannels: [], // string[] (channel names or @handles, case insensitive)
+      filterMinDuration: 0, // number (seconds, hides shorter videos, 0 = off)
 
     //
     // Shorts, redirects shorts pages and hides shorts everywhere
@@ -79,37 +80,38 @@
     // Masthead (top bar)
     //
     masthead: true, // bool
-    hideVoiceSearch: true, // bool
-    hideCreateButton: true, // bool
-    hideNotifications: true, // bool
+      hideVoiceSearch: true, // bool
+      hideCreateButton: true, // bool
+      hideNotifications: true, // bool
 
     //
     // Guide (sidebar)
     //
     guide: true, // bool
-    hideExplore: true, // bool (entire explore section)
-    hideMoreFromYouTube: true, // bool (entire more from youtube section)
-    hideReportHistory: false, // bool
-    hideGuideFooter: true, // bool (about, press, copyright, terms & other links)
+      hideExplore: true, // bool (entire explore section)
+      hideMoreFromYouTube: true, // bool (entire more from youtube section)
+      hideMemberships: true, // bool (memberships link under more)
+      hideReportHistory: false, // bool
+      hideGuideFooter: true, // bool (about, press, copyright, terms & other links)
 
     //
     // Feeds & search
     //
     feeds: true, // bool
-    hideFilterChips: true, // bool (content filter bars)
-    hideSearchShelves: true, // bool (latest from, people also watched, for you & related search shelves in search results)
-    hideMostRelevant: true, // bool (most relevant in subscriptions)
-    hideThumbnails: false, // bool
+      hideFilterChips: true, // bool (content filter bars)
+      hideSearchShelves: true, // bool (latest from, people also watched, for you & related search shelves in search results)
+      hideMostRelevant: true, // bool (most relevant in subscriptions)
+      hideThumbnails: false, // bool
 
     //
     // Watch page
     //
     watchPage: true, // bool
-    hideJoin: true, // bool (membership buttons)
-    hideSuperThanks: true, // bool (thanks donation buttons)
-    hideComments: true, // bool
-    hideDescription: false, // bool (description box with views and upload date)
-    hideRelatedVideos: true, // bool (recommended videos beside/below the player)
+      hideJoin: true, // bool (membership buttons)
+      hideSuperThanks: true, // bool (thanks donation buttons)
+      hideComments: true, // bool
+      hideDescription: false, // bool (description box with views and upload date)
+      hideRelatedVideos: true, // bool (recommended videos beside/below the player)
 
     //
     // Videos per row in video grids (~250px per video)
@@ -122,7 +124,7 @@
     disableInlinePlayback: true, // bool
 
     //
-    // Page transitions & animations outside the player (adds ~50ms style work on feed loads)
+    // Reduce motion across YouTube, including page transitions, player controls & ambient mode
     //
     disableAnimations: false, // bool
   };
@@ -139,6 +141,7 @@
     guide: [
       'hideExplore',
       'hideMoreFromYouTube',
+      'hideMemberships',
       'hideReportHistory',
       'hideGuideFooter',
     ],
@@ -224,13 +227,17 @@
       }
       return data;
     };
-    // first page load, the inline script assigns it before the player starts
-    let initialPlayerResponse;
-    Object.defineProperty(page, 'ytInitialPlayerResponse', {
-      configurable: true,
-      get: () => initialPlayerResponse,
-      set: (value) => void (initialPlayerResponse = pruneAds(value)),
-    });
+    // a late document start can find YTs non configurable global already assigned
+    if ('ytInitialPlayerResponse' in page)
+      pruneAds(page.ytInitialPlayerResponse);
+    else {
+      let initialPlayerResponse;
+      Object.defineProperty(page, 'ytInitialPlayerResponse', {
+        configurable: true,
+        get: () => initialPlayerResponse,
+        set: (value) => void (initialPlayerResponse = pruneAds(value)),
+      });
+    }
     // later videos load it through fetch (string, Request or URL), in page navigation from get_watch,
     // responses without ad fields skip the json round trip
     const nativeFetch = page.fetch;
@@ -394,22 +401,36 @@
         : '');
     hide(true, 'ytd-watch-flexy #secondary:not(:has(' + panels + '))');
   }
-  const filterGuide = config.hideExplore || config.hideMoreFromYouTube;
-  if (filterGuide) {
+  const guideLinks = [];
+  if (config.hideExplore)
+    guideLinks.push(
+      '[href="/feed/trending"], [href="/feed/explore"], [href="/feed/storefront"], [href^="/feed/storefront?"], [href="/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ"], [href="/channel/UC4R8DWoMoI7CAwX8_LjQHig"], [href="/gaming"], [href="/podcasts"], [href="/playables"]',
+    );
+  if (config.hideMoreFromYouTube)
+    guideLinks.push(
+      '[href^="https://www.youtube.com/premium"], [href="/premium"], [href^="https://music.youtube.com"], [href^="https://www.youtubekids.com"], [href="/labs"]',
+    );
+  // older layouts group discovery links and YT products in separate sections
+  const filterGuideHeadings = guideLinks.length > 0;
+  if (filterGuideHeadings) {
     const standalone =
       'ytd-guide-section-renderer:not(:has(ytd-guide-collapsible-section-entry-renderer, a[href="/"], a[href="/feed/you"], a[href="/feed/subscriptions"]))';
-    const target = ':is(ytd-guide-entry-renderer, ' + standalone + ')';
     hide(
-      config.hideExplore,
-      target +
-        ':has(a:is([href="/feed/trending"], [href="/feed/explore"], [href="/feed/storefront"], [href^="/feed/storefront?"], [href="/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ"], [href="/channel/UC4R8DWoMoI7CAwX8_LjQHig"], [href="/gaming"], [href="/podcasts"], [href="/playables"]))',
+      true,
+      `${standalone}:has([data-userscript-guide-heading], a:is(${guideLinks.join(', ')}))`,
     );
+  }
+  if (config.hideMemberships)
+    guideLinks.push(
+      '[href="/channel_memberships"], [href="https://www.youtube.com/channel_memberships"]',
+    );
+  if (guideLinks.length) {
+    const hiddenLink = `a:is(${guideLinks.join(', ')})`;
+    hide(true, `ytd-guide-entry-renderer:has(${hiddenLink})`);
     hide(
-      config.hideMoreFromYouTube,
-      target +
-        ':has(a:is([href^="https://www.youtube.com/premium"], [href="/premium"], [href^="https://music.youtube.com"], [href^="https://www.youtubekids.com"], [href="/labs"]))',
+      true,
+      `ytd-guide-collapsible-section-entry-renderer:has(#section-items ${hiddenLink}):not(:has(#section-items a:not(${hiddenLink})))`,
     );
-    hide(true, standalone + ':has([data-userscript-guide-heading])');
   }
   hide(
     config.hideReportHistory,
@@ -451,21 +472,13 @@
       ', .pivot-shorts, yt-tab-shape:has(a[href$="/shorts"])',
   );
   if (config.disableAnimations) {
-    const motion = [
-      'ytd-masthead',
-      'tp-yt-app-drawer',
-      'ytd-browse',
-      'ytd-search',
-      'ytd-watch-flexy #below',
-      'ytd-watch-flexy #secondary',
-      'ytd-popup-container',
-    ]
-      .map((root) => root + ' *')
-      .join(', ');
+    // zero duration keeps animationend, a nonzero transition duration starts transitions even on otherwise static elements
     rules.push(
-      motion +
-        ' { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; scroll-behavior: auto !important; }',
+      '*, ::before, ::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }',
+      '::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }',
+      '.ytp-spinner-circle { transform: none !important; }',
     );
+    hide(true, 'yt-interaction:not([focused], .down), #cinematics');
   }
   const titlePatterns = config.filterTitles.flatMap((source) => {
     try {
@@ -489,7 +502,9 @@
   const brandThumbnails = config.replaceThumbnails && !config.hideThumbnails;
   const brandCards = config.replaceTitles || brandThumbnails;
   const cardSelector =
-    'ytd-video-renderer, ytd-rich-grid-media, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model';
+    location.hostname === 'm.youtube.com'
+      ? 'ytm-video-with-context-renderer, ytm-compact-video-renderer, yt-lockup-view-model'
+      : 'ytd-video-renderer, ytd-rich-grid-media, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model';
   const dirtyCards = new Set();
   function collectCards(root) {
     for (const card of root.querySelectorAll(cardSelector))
@@ -518,20 +533,26 @@
   if (rules.length) {
     const style = document.createElement('style');
     style.textContent = rules.join('\n');
-    if (document.documentElement)
+    const insertStyle = () =>
       (document.head || document.documentElement).appendChild(style);
-    else
-      document.addEventListener(
-        'DOMContentLoaded',
-        () => document.head.appendChild(style),
-        { once: true },
-      );
+    if (document.documentElement) insertStyle();
+    else {
+      // waiting for DOMContentLoaded would let the first page animations run
+      const observer = new MutationObserver(() => {
+        if (!document.documentElement) return;
+        observer.disconnect();
+        insertStyle();
+      });
+      observer.observe(document, { childList: true });
+    }
   }
 
   // native css has no text selector for headings and filter chips
   const guideHeaders = '#header, #header-heading, #guide-section-title';
   const textSelector = [
-    filterGuide ? 'ytd-guide-section-renderer :is(' + guideHeaders + ')' : '',
+    filterGuideHeadings
+      ? 'ytd-guide-section-renderer :is(' + guideHeaders + ')'
+      : '',
     config.hideMostRelevant
       ? ':is(ytd-rich-shelf-renderer, ytm-rich-shelf-renderer) :is(#title, h2)'
       : '',
@@ -543,7 +564,7 @@
     .join(', ');
   function cleanText(element) {
     const label = element.textContent.trim().toLowerCase();
-    if (filterGuide && element.matches(guideHeaders)) {
+    if (filterGuideHeadings && element.matches(guideHeaders)) {
       element.toggleAttribute(
         'data-userscript-guide-heading',
         (config.hideExplore && ['explore', 'entdecken'].includes(label)) ||
@@ -638,7 +659,8 @@
     const quality = config.preferredQuality > 0;
     const trackVideo = theaterMode || skipSponsors || quality;
     const cardWork = filterCards || brandCards;
-    if (!trackVideo && !textSelector && !cardWork) return;
+    const watchDOM = theaterMode || skipSponsors || cardWork || !!textSelector;
+    if (!watchDOM && !quality) return;
     if (textSelector)
       document.querySelectorAll(textSelector).forEach(cleanText);
 
@@ -723,14 +745,9 @@
         return;
       const watch = document.querySelector('ytd-watch-flexy');
       if (!watch) return;
+      if (!watch.hasAttribute('full-bleed-player'))
+        watch.querySelector('button.ytp-size-button')?.click();
       if (watch.hasAttribute('full-bleed-player')) theaterVideoId = videoId;
-      else {
-        const button = watch.querySelector('button.ytp-size-button');
-        if (button) {
-          button.click();
-          if (watch.hasAttribute('full-bleed-player')) theaterVideoId = videoId;
-        }
-      }
     }
 
     function scheduleTheater() {
@@ -900,7 +917,8 @@
       );
     }
 
-    const titleSelector = '#video-title, .ytLockupMetadataViewModelTitle';
+    const titleSelector =
+      '#video-title, .ytLockupMetadataViewModelTitle, .media-item-headline, .YtmCompactMediaItemHeadline';
 
     function applyBranding(card, state, branding) {
       const { id } = state;
@@ -937,7 +955,9 @@
         Number.isFinite(thumbnail.timestamp);
       const img =
         replaceThumbnail &&
-        card.querySelector('ytd-thumbnail img, yt-thumbnail-view-model img');
+        card.querySelector(
+          'ytd-thumbnail img, yt-thumbnail-view-model img, ytm-thumbnail-cover img, ytm-compact-thumbnail img',
+        );
       if (!img) {
         if (replaceThumbnail) state.processed = false;
         return;
@@ -991,7 +1011,7 @@
       if (titlePatterns.some((pattern) => pattern.test(title))) return true;
       if (blockedChannels.size) {
         const channel = card.querySelector(
-          'ytd-channel-name a, #channel-name a, .ytContentMetadataViewModelMetadataRow:first-child .ytContentMetadataViewModelMetadataText',
+          'ytd-channel-name a, #channel-name a, .ytContentMetadataViewModelMetadataRow:first-child .ytContentMetadataViewModelMetadataText, .ytmBadgeAndBylineRendererItemByline',
         );
         if (
           channel &&
@@ -1013,7 +1033,7 @@
       if (!config.filterMinDuration) return false;
       const duration = card
         .querySelector(
-          'ytd-thumbnail-overlay-time-status-renderer #text, yt-thumbnail-badge-view-model .ytBadgeShapeText',
+          'ytd-thumbnail-overlay-time-status-renderer #text, :is(ytd-thumbnail-overlay-time-status-renderer, ytm-thumbnail-overlay-time-status-renderer, yt-thumbnail-badge-view-model) .ytBadgeShapeText',
         )
         ?.textContent.trim()
         .match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
@@ -1217,14 +1237,25 @@
       }
     }
 
-    new MutationObserver((mutations) => {
+    function alreadyScanned(element, scanned) {
+      while (element) {
+        if (scanned.has(element)) return true;
+        element = element.parentElement;
+      }
+      return false;
+    }
+
+    function processMutations(mutations) {
       let updateTheater = false;
       let nextPlayer = null;
+      const scanned = new Set();
       for (const mutation of mutations) {
+        if (!mutation.target.isConnected) continue;
         const textParent =
           mutation.target.nodeType === 1
             ? mutation.target
             : mutation.target.parentElement;
+        if (scanned.size && alreadyScanned(textParent, scanned)) continue;
         if (cardWork) {
           const card = textParent?.closest(cardSelector);
           if (card) dirtyCards.add(card);
@@ -1233,7 +1264,8 @@
         const textElement = textSelector && textParent?.closest(textSelector);
         if (textElement) cleanText(textElement);
         for (const node of mutation.addedNodes) {
-          if (node.nodeType !== 1) continue;
+          if (node.nodeType !== 1 || !node.isConnected) continue;
+          scanned.add(node);
           if (cardWork) {
             if (node.matches(cardSelector)) dirtyCards.add(node);
             if (node.firstElementChild) collectCards(node);
@@ -1265,18 +1297,31 @@
       if (nextPlayer) bindPlayer(nextPlayer);
       if (updateTheater) scheduleTheater();
       if (dirtyCards.size) flushCards();
-    }).observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      characterData: !!textSelector || cardWork,
-      ...(cardWork && { attributeFilter: ['href'] }),
-    });
+    }
+
+    if (watchDOM)
+      new MutationObserver(processMutations).observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: !!textSelector || cardWork,
+        ...(cardWork && { attributeFilter: ['href'] }),
+      });
     if (cardWork) {
       collectCards(document);
       flushCards();
     }
 
     window.addEventListener('yt-navigate-start', stopPlayback);
+    if (theaterMode) {
+      window.addEventListener('yt-player-updated', scheduleTheater, true);
+      window.addEventListener(
+        'yt-set-theater-mode-enabled',
+        (event) => {
+          if (event.detail?.enabled) theaterVideoId = videoId;
+        },
+        true,
+      );
+    }
     for (const type of ['yt-navigate-finish', 'popstate', 'pageshow'])
       window.addEventListener(type, navigate);
     if (trackVideo)

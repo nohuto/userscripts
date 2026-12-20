@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitch Script
 // @namespace    nohuto/userscripts
-// @version      0.1.2
+// @version      0.1.3
 // @description  Make Twitch usable
 // @author       nohuto
 // @license      AGPL-3.0-or-later
@@ -18,6 +18,7 @@
   //
   // Settings
   //
+  // prettier-ignore
   const config = {
     //
     // Ad blocking, video ads in the player & display ads
@@ -43,18 +44,18 @@
     // Top nav
     //
     topNav: true, // bool
-    hidePromoButtons: true, // bool (get bits buttons in the top nav & channel header, prime promotions)
-    hideWhispers: true, // bool
-    hideNotifications: true, // bool
+      hidePromoButtons: true, // bool (get bits buttons in the top nav & channel header, prime promotions)
+      hideWhispers: true, // bool
+      hideNotifications: true, // bool
 
     //
     // Side nav
     //
     sideNav: true, // bool
-    hideStories: true, // bool
-    hideRecommendedCategories: true, // bool (hides suggested games, keeps channels)
-    hideLiveChannels: false, // bool (recommended live channels section)
-    hideViewersAlsoWatch: false, // bool ("<channel> viewers also watch" section)
+      hideStories: true, // bool
+      hideRecommendedCategories: true, // bool (hides suggested games, keeps channels)
+      hideLiveChannels: false, // bool (recommended live channels section)
+      hideViewersAlsoWatch: false, // bool ("<channel> viewers also watch" section)
 
     //
     // Front page carousel, also stops its video & audio
@@ -70,38 +71,38 @@
     // Channel page
     //
     channelPage: true, // bool
-    hideShareButton: true, // bool
-    hideSubscribe: true, // bool
-    hideGiftSub: true, // bool
-    hideGoals: true, // bool (channel goals heading & cards)
-    hideChannelPanels: true, // bool (custom panels below about box)
-    hideExtensionBanner: true, // bool
-    hideChannelSkins: true, // bool (sponsored banners, ribbons & player overlays)
-    hideCelebrations: true, // bool (celebration & confetti effects over player and chat)
-    hideAboutPanel: false, // bool (entire about section below a stream, includes goals & panels)
-    hideTags: false, // bool (tags below stream title)
-    hideMoreOptions: false, // bool (more options button next to share)
+      hideShareButton: true, // bool
+      hideSubscribe: true, // bool
+      hideGiftSub: true, // bool
+      hideGoals: true, // bool (channel goals heading & cards)
+      hideChannelPanels: true, // bool (custom panels below about box)
+      hideExtensionBanner: true, // bool
+      hideChannelSkins: true, // bool (sponsored banners, ribbons & player overlays)
+      hideCelebrations: true, // bool (celebration & confetti effects over player and chat)
+      hideAboutPanel: false, // bool (entire about section below a stream, includes goals & panels)
+      hideTags: false, // bool (tags below stream title)
+      hideMoreOptions: false, // bool (more options button next to share)
 
     //
     // Chat
     //
     chat: true, // bool
-    hideLeaderboard: true, // bool (entire bar above chat)
-    hideDropsHighlights: true, // bool (drops reward cards above chat)
-    hideGiftedSubHighlights: true, // bool (gifted sub cards above chat)
-    hideHypeTrain: true, // bool
-    hidePolls: true, // bool (poll cards above chat)
-    hidePredictions: true, // bool (prediction cards above chat)
-    hidePinnedMessages: true, // bool (pinned message cards above chat)
-    hidePowerUpsAndRewards: true, // bool (bits & channel points button below chat that opens power-ups & rewards, cheer button in the chat input)
-    hideWatchStreaks: true, // bool (save your streak sidebar row, streak rewards & indicators)
-    hideUserNotices: [
-      'sub',
-      'resub',
-      'subgift',
-      'submysterygift',
-      'viewermilestone',
-    ], // string[] (twitch msg-ids: sub, resub, subgift, submysterygift, raid, viewermilestone, user written messages stay visible, [] = none)
+      hideLeaderboard: true, // bool (entire bar above chat)
+      hideDropsHighlights: true, // bool (drops reward cards above chat)
+      hideGiftedSubHighlights: true, // bool (gifted sub cards above chat)
+      hideHypeTrain: true, // bool
+      hidePolls: true, // bool (poll cards above chat)
+      hidePredictions: true, // bool (prediction cards above chat)
+      hidePinnedMessages: true, // bool (pinned message cards above chat)
+      hidePowerUpsAndRewards: true, // bool (bits & channel points button below chat that opens power-ups & rewards, cheer button in the chat input)
+      hideWatchStreaks: true, // bool (save your streak sidebar row, streak rewards & indicators)
+      hideUserNotices: [
+        'sub',
+        'resub',
+        'subgift',
+        'submysterygift',
+        'viewermilestone',
+      ], // string[] (twitch msg-ids: sub, resub, subgift, submysterygift, raid, viewermilestone, user written messages stay visible, [] = none)
 
     //
     // 7TV emotes in chat, global & channel emotes
@@ -181,6 +182,7 @@
           'stitched-ad',
           'EXT-X-CUE-OUT',
           'twitch-stitched',
+          '/adsquared/',
         ];
         scope.AdSegmentURLPatterns = ['/adsquared/', '/_404/', '/processing'];
         scope.UriAttributeRegex = /URI="([^"]+)"/;
@@ -210,14 +212,12 @@
           EncodingsM3U8: encodingsM3u8,
           UsherUrl: usherUrl,
           Urls: Object.create(null),
-          IsShowingAd: false,
-          IsMidroll: false,
+          AdPlacement: '',
           CleanPlaylistCount: 0,
           Poll: 0,
           LatestPlaylist: 0,
-          PendingAdEndAt: 0,
           BackupSessions: Object.create(null),
-          UsedBackup: false,
+          AdSource: '',
         };
       }
       function maskAsNative(fn, name) {
@@ -227,6 +227,7 @@
       const nativeFetch = window.fetch;
       let cachedPlayerRootDiv = null;
       let cachedPlayer = null;
+      let recoveryTimer;
 
       let injectedBlobUrl = null;
       function hookWindowWorker() {
@@ -307,7 +308,6 @@
             this.addEventListener('message', async (e) => {
               const key = e.data.key;
               if (key == 'UpdateAdBlockBanner') updateAdblockBanner(e.data);
-              else if (key == 'PauseResumePlayer') pauseResumePlayer();
               else if (key == 'FetchRequest')
                 this.postMessage({
                   key: 'FetchResponse',
@@ -347,8 +347,8 @@
         const realFetch = fetch;
         fetch = async function (url, options) {
           if (typeof url === 'string') {
-            if (AdSegmentCache.has(url)) return new Response(BLANK_MP4);
             url = url.trimEnd();
+            if (AdSegmentCache.has(url)) return new Response(BLANK_MP4);
             // raw v2 variant urls have no extension so the master playlist supplies their identity
             if (
               !url.includes('/channel/hls/') &&
@@ -435,70 +435,78 @@
           : encodingsM3u8;
       }
       function hasAdTags(textStr) {
-        return AdSignifiers.some((s) => s && textStr.includes(s));
+        return (
+          AdSignifiers.some((s) => textStr.includes(s)) ||
+          /^#EXTINF:[\d.]+,(?:ad|amazon|dcm)\b/im.test(textStr)
+        );
       }
       function stripAdSegments(textStr) {
         const now = Date.now();
-        let hasStrippedAdSegments = false;
+        const blocked = (uri) =>
+          AdSegmentCache.has(uri) ||
+          AdSegmentURLPatterns.some((pattern) => uri.includes(pattern));
         let liveEdge = false;
+        let liveHints = false;
         let inCueOut = false;
+        let pendingBreak = false;
+        let placement = '';
+        let segment = '';
+        let firstPart = -1;
         const lines = textStr.split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
-          line.includes('EXT-X-CUE-OUT')
-            ? (inCueOut = true)
-            : line.includes('EXT-X-CUE-IN') && (inCueOut = false);
-          // player ui builds its ad overlay (label, learn more) and fires the ad tracking urls from this tag
-          line.startsWith('#EXT-X-DATERANGE') &&
-            line.includes('"twitch-stitched-ad"') &&
-            (lines[i] = '');
-          if (line.startsWith('#EXTINF:') && lines[i + 1]) {
-            const uri = lines[i + 1];
-            liveEdge =
-              line.includes(',live') &&
-              !inCueOut &&
-              !AdSegmentURLPatterns.some((p) => uri.includes(p));
-            if (liveEdge) continue;
-            AdSegmentCache.set(uri, now);
-            hasStrippedAdSegments = true;
-          } else if (line.startsWith('#EXT-X-PART:')) {
-            const partUriMatch = line.match(UriAttributeRegex);
-            const partUri = partUriMatch ? partUriMatch[1] : '';
-            if (
-              partUri &&
-              (AdSegmentCache.has(partUri) ||
-                AdSegmentURLPatterns.some((p) => partUri.includes(p)))
-            ) {
-              AdSegmentCache.set(partUri, now);
-              lines[i] = '';
-              hasStrippedAdSegments = true;
+          if (line.startsWith('#EXT-X-CUE-OUT')) inCueOut = true;
+          else if (line.startsWith('#EXT-X-CUE-IN')) inCueOut = false;
+          else if (
+            line.startsWith('#EXT-X-DATERANGE:') &&
+            line.includes('stitched-ad')
+          ) {
+            const roll = line.match(
+              /X-TV-TWITCH-AD-ROLL-TYPE="(PREROLL|MIDROLL)"/i,
+            )?.[1];
+            if (roll) placement = roll.toUpperCase();
+            pendingBreak = true;
+            lines[i] = '';
+          } else if (
+            line.startsWith('#EXT-X-DATERANGE:') &&
+            line.includes('CLASS="twitch-stream-source"')
+          ) {
+            // Twitch can announce the return to live before the first full segment
+            liveHints = line.includes('X-TV-TWITCH-STREAM-SOURCE="live"');
+          } else if (line.startsWith('#EXTINF:')) {
+            segment = line;
+          } else if (segment && line && !line.startsWith('#')) {
+            // byte ranges and discontinuities can separate EXTINF from its media URI
+            const uri = line.trim();
+            liveEdge = !inCueOut && segment.includes(',live') && !blocked(uri);
+            liveHints = liveEdge;
+            if (!liveEdge) {
+              pendingBreak = false;
+              AdSegmentCache.set(uri, now);
+              if (firstPart >= 0)
+                for (let j = firstPart; j < i; j++)
+                  if (lines[j].startsWith('#EXT-X-PART:')) lines[j] = '';
             }
+            firstPart = -1;
+            segment = '';
+          } else if (line.startsWith('#EXT-X-PART:')) {
+            if (firstPart < 0) firstPart = i;
+            const uri = line.match(UriAttributeRegex)?.[1];
+            if (pendingBreak || inCueOut || (uri && blocked(uri)))
+              lines[i] = '';
           } else if (
             line.startsWith('#EXT-X-TWITCH-PREFETCH:') ||
-            line.startsWith('#EXT-X-PRELOAD-HINT:')
+            (line.startsWith('#EXT-X-PRELOAD-HINT:') &&
+              !line.includes('TYPE=MAP'))
           ) {
-            let hintUrl = '';
-            if (line.startsWith('#EXT-X-TWITCH-PREFETCH:'))
-              hintUrl = line.substring('#EXT-X-TWITCH-PREFETCH:'.length).trim();
-            else {
-              const hintMatch = line.match(UriAttributeRegex);
-              hintUrl = hintMatch ? hintMatch[1] : '';
-            }
-            if (
-              hintUrl &&
-              (AdSegmentCache.has(hintUrl) ||
-                AdSegmentURLPatterns.some((p) => hintUrl.includes(p)))
-            ) {
-              AdSegmentCache.set(hintUrl, now);
-              hasStrippedAdSegments = true;
-            }
+            // hints can show the first ad before its EXTINF comes, never cache a speculative URI
+            const uri = line.startsWith('#EXT-X-TWITCH-PREFETCH:')
+              ? line.slice('#EXT-X-TWITCH-PREFETCH:'.length).trim()
+              : line.match(UriAttributeRegex)?.[1];
+            if (pendingBreak || inCueOut || !liveHints || (uri && blocked(uri)))
+              lines[i] = '';
           }
         }
-        if (hasStrippedAdSegments && !liveEdge)
-          for (let i = 0; i < lines.length; i++)
-            (lines[i].startsWith('#EXT-X-TWITCH-PREFETCH:') ||
-              lines[i].startsWith('#EXT-X-PRELOAD-HINT:')) &&
-              (lines[i] = '');
         if (now - AdSegmentCachePrunedAt > 6e4) {
           AdSegmentCachePrunedAt = now;
           AdSegmentCache.forEach((value, key, map) => {
@@ -512,7 +520,12 @@
             }
           }
         }
-        return { playlist: lines.join('\n'), liveEdge };
+        return {
+          playlist: lines.join('\n'),
+          liveEdge,
+          placement,
+          pendingBreak,
+        };
       }
       function getStreamUrlForResolution(encodingsM3u8, resolutionInfo) {
         const [targetWidth, targetHeight] =
@@ -587,12 +600,17 @@
             const text = response.status === 200 ? await response.text() : '';
             if (
               !/^#EXTM3U\r?\n/.test(text) ||
-              !/^#EXTINF:\d[^\n]*\n[^#\s<]/m.test(text) ||
-              hasAdTags(text) ||
-              /^#EXTINF:[^\n]*,ad\b/im.test(text) ||
-              AdSegmentURLPatterns.some((p) => text.includes(p))
+              !/^#EXTINF:[\d.]+,live\r?\n[^#\s<]/m.test(text)
             )
               return null;
+            // a backup can also have live footage after the last ad in its window
+            if (hasAdTags(text)) {
+              const filtered = stripAdSegments(text);
+              return filtered.liveEdge && !filtered.pendingBreak
+                ? filtered.playlist
+                : null;
+            }
+            if (AdSegmentURLPatterns.some((p) => text.includes(p))) return null;
             return text;
           } catch {
             // lookup that threw (network error, gql timeout) is retried on the next poll
@@ -630,61 +648,52 @@
         streamInfo.LatestPlaylist = poll;
         const now = Date.now();
         streamInfo.LastSeenAt = now;
-        let backupType;
-        let waitingForLive = false;
-        // clean playlist this old ends the break even when ad tags flicker in between
-        const adEndWaitMs = 12e3;
+        const previous = streamInfo.AdSource;
+        const placement = streamInfo.AdPlacement;
+        let source = '';
         if (hasAdTags(textStr)) {
-          now - streamInfo.PendingAdEndAt >= adEndWaitMs &&
-            (streamInfo.PendingAdEndAt = 0);
-          streamInfo.CleanPlaylistCount = 0;
-          streamInfo.IsMidroll =
-            textStr.includes('"MIDROLL"') || textStr.includes('"midroll"');
-          streamInfo.IsShowingAd = true;
           const primary = stripAdSegments(textStr);
-          const backup =
-            (!primary.liveEdge || streamInfo.UsedBackup) &&
-            currentResolution &&
-            (await getCleanBackup(
-              streamInfo,
-              currentResolution,
-              realFetch,
-              signal,
-            ));
-          signal?.throwIfAborted();
-          if (poll !== streamInfo.LatestPlaylist) return primary.playlist;
-          backupType = backup?.playerType;
-          waitingForLive = !backup && !primary.liveEdge;
-          if (backup) streamInfo.UsedBackup = true;
-          textStr = backup?.m3u8 || primary.playlist;
-        } else if (streamInfo.IsShowingAd) {
-          streamInfo.PendingAdEndAt ||= now;
-          streamInfo.CleanPlaylistCount++;
-          if (
-            streamInfo.CleanPlaylistCount >= 3 ||
-            !textStr.includes(',live') ||
-            now - streamInfo.PendingAdEndAt >= adEndWaitMs
-          ) {
-            const usedBackup = streamInfo.UsedBackup;
-            streamInfo.IsShowingAd = false;
-            streamInfo.UsedBackup = false;
-            streamInfo.BackupSessions = Object.create(null);
-            streamInfo.CleanPlaylistCount = 0;
-            streamInfo.PendingAdEndAt = 0;
-            // player can stall when the playlist switches from the backup timeline back to its own,
-            // twitch reloads the live playlist on play without a new session that could start with another preroll
-            usedBackup &&
-              postMessage({
-                key: 'PauseResumePlayer',
-              });
+          textStr = primary.playlist;
+          // old ad segments can stay in the window for 30s after live video returns
+          if (!primary.liveEdge) {
+            const backup =
+              currentResolution &&
+              (await getCleanBackup(
+                streamInfo,
+                currentResolution,
+                realFetch,
+                signal,
+              ));
+            signal?.throwIfAborted();
+            if (poll !== streamInfo.LatestPlaylist) return textStr;
+            source = backup?.playerType || 'waiting';
+            if (backup) textStr = backup.m3u8;
+            streamInfo.AdPlacement = primary.placement || placement;
           }
-        } else return textStr;
+        } else if (!previous && !streamInfo.CleanPlaylistCount) return textStr;
+
+        if (source) streamInfo.CleanPlaylistCount = 0;
+        else if (previous || streamInfo.CleanPlaylistCount) {
+          if (++streamInfo.CleanPlaylistCount >= 3) {
+            streamInfo.BackupSessions = Object.create(null);
+            streamInfo.AdPlacement = '';
+            streamInfo.CleanPlaylistCount = 0;
+          }
+        }
+        if (
+          source === previous &&
+          (!source || placement === streamInfo.AdPlacement)
+        )
+          return textStr;
+        streamInfo.AdSource = source;
         postMessage({
           key: 'UpdateAdBlockBanner',
-          isMidroll: streamInfo.IsMidroll,
-          hasAds: waitingForLive || !!backupType,
-          waitingForLive,
-          activeBackupPlayerType: backupType,
+          adPlacement: streamInfo.AdPlacement,
+          hasAds: !!source,
+          waitingForLive: source === 'waiting',
+          activeBackupPlayerType: source === 'waiting' ? '' : source,
+          checkPlayback:
+            !!previous && previous !== source && source !== 'waiting',
         });
         return textStr;
       }
@@ -769,10 +778,13 @@
         });
       }
       function updateAdblockBanner(data) {
+        clearTimeout(recoveryTimer);
         (cachedPlayerRootDiv && cachedPlayerRootDiv.isConnected) ||
           (cachedPlayerRootDiv = document.querySelector('.video-player'));
         const playerRootDiv = cachedPlayerRootDiv;
         if (playerRootDiv != null) {
+          if (data.checkPlayback)
+            checkPlayback(playerRootDiv.querySelector('video'));
           let adBlockDiv = playerRootDiv.querySelector('.tas-adblock-overlay');
           if (!data.hasAds) {
             if (adBlockDiv) adBlockDiv.style.display = 'none';
@@ -787,14 +799,17 @@
             adBlockDiv.P = adBlockDiv.querySelector('p');
             playerRootDiv.appendChild(adBlockDiv);
           }
-          const bannerText = data.waitingForLive
-            ? 'Ads blocked - Waiting for live video'
-            : 'Blocking' +
-              (data.isMidroll ? ' midroll' : '') +
-              ' ads' +
-              (data.activeBackupPlayerType
-                ? ' (' + data.activeBackupPlayerType + ')'
-                : '');
+          const placement =
+            data.adPlacement === 'MIDROLL'
+              ? 'Mid-roll ad'
+              : data.adPlacement === 'PREROLL'
+                ? 'Pre-roll ad'
+                : 'Ad break';
+          const bannerText =
+            placement +
+            (data.waitingForLive
+              ? ' · Waiting for live video'
+              : ' · Blocking (' + data.activeBackupPlayerType + ')');
           adBlockDiv.P.textContent !== bannerText &&
             (adBlockDiv.P.textContent = bannerText);
           if (adBlockDiv.style.display !== 'block')
@@ -840,12 +855,70 @@
               node.core?.state,
           ));
       }
-      function pauseResumePlayer() {
-        const player = getPlayer();
-        // pause by the viewer stays, twitch reloads the live playlist when they resume
-        if (!player || player.isPaused()) return;
-        player.pause();
-        player.play()?.catch?.(() => {});
+      function checkPlayback(video) {
+        if (!video || video.ended || (video.paused && !video.currentTime))
+          return;
+        const path = location.pathname;
+        let time = video.currentTime;
+        const bufferedEnd = () => {
+          const ranges = video.buffered;
+          return ranges.length ? ranges.end(ranges.length - 1) : 0;
+        };
+        const previousEnd = bufferedEnd();
+        let checks = 0;
+        function verify() {
+          if (
+            !video.isConnected ||
+            location.pathname !== path ||
+            video.ended ||
+            video.seeking ||
+            video.error
+          )
+            return;
+          const current = video.currentTime;
+          if (current !== time) {
+            if (current < time) return;
+            if (
+              ++checks >= 4 &&
+              (checks >= 20 ||
+                current > previousEnd ||
+                bufferedEnd() !== previousEnd)
+            )
+              return;
+            time = current;
+            recoveryTimer = setTimeout(verify, 2000);
+            return;
+          }
+          if (video.paused) {
+            // Twitch pauses the media element while buffering, even with playback enabled
+            if (
+              !video
+                .closest('.video-player')
+                ?.querySelector(
+                  '[data-a-target="player-play-pause-button"][data-a-player-state="playing"]',
+                )
+            )
+              return;
+          } else {
+            // the seekable end can be unbounded on a live MediaSource
+            const ranges = video.buffered;
+            for (let i = 0; i < ranges.length; i++) {
+              if (ranges.end(i) <= time + 0.1) continue;
+              const start = ranges.start(i);
+              if (start > time && ranges.end(i) - start > 0.1) {
+                video.currentTime = start + 0.05;
+                return;
+              }
+              break;
+            }
+          }
+          const player = getPlayer();
+          if (player?.getHTMLVideoElement?.() !== video || player.isPaused())
+            return;
+          player.pause();
+          player.play()?.catch?.(() => {});
+        }
+        recoveryTimer = setTimeout(verify, 2000);
       }
       async function handleWorkerFetchRequest(fetchRequest) {
         try {
@@ -856,7 +929,10 @@
           return {
             id: fetchRequest.id,
             status: response.status,
-            body: await response.text(),
+            // Response rejects even an empty string for a bodyless status
+            body: [204, 205, 304].includes(response.status)
+              ? null
+              : await response.text(),
           };
         } catch (error) {
           return {
@@ -899,7 +975,9 @@
       // vods and client side ad slots request vast ads in the page, twitch answers an empty vast when it has none and the player goes on
       const nativeOpen = XMLHttpRequest.prototype.open;
       XMLHttpRequest.prototype.open = maskAsNative(function (method, url) {
-        String(url).includes('//edge.ads.twitch.tv/') &&
+        /^(?:https?:)?\/\/edge\.ads\.twitch\.tv(?::\d+)?(?:[/?#]|$)/i.test(
+          String(url).trim(),
+        ) &&
           (arguments[1] =
             'data:text/xml,' +
             encodeURIComponent('<VAST version="3.0"></VAST>'));
@@ -959,8 +1037,19 @@
   let emoteLogin = '';
   let emotes = null;
   let theaterRoute = '';
-  let loadedRoute = '';
-  const players = document.getElementsByClassName('persistent-player');
+  function reactProps(element, matches, limit = 20) {
+    const key = Object.keys(element).find((key) =>
+      key.startsWith('__reactFiber$'),
+    );
+    for (
+      let fiber = key && element[key], depth = 0;
+      fiber && depth < limit;
+      fiber = fiber.return, depth++
+    ) {
+      const props = fiber.memoizedProps;
+      if (props && matches(props)) return props;
+    }
+  }
   function fetchJson(url, init) {
     // 7tv answers 404 for channels without an account, other failures leave emotes out until the next page load
     return fetch(url, init)
@@ -989,32 +1078,41 @@
     }
     return map;
   }
-  function loadEmotes(login) {
-    emoteLogin = login;
-    emotes = null;
-    if (!emoteSets.has(login)) {
-      globalEmotes ||= fetchJson('https://7tv.io/v3/emote-sets/global').then(
-        (set) => toEmoteMap(set?.emotes),
-      );
-      const channel = fetchJson('https://gql.twitch.tv/gql', {
+  async function channelEmotes(login, fragment) {
+    // chat can still show the previous channel while navigation is in progress
+    const line = fragment.closest('.chat-line__message');
+    let id = reactProps(
+      line,
+      (props) => props.channelLogin === login && props.channelID,
+    )?.channelID;
+    if (!id) {
+      const result = await fetchJson('https://gql.twitch.tv/gql', {
         method: 'POST',
         headers: { 'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko' },
         body: JSON.stringify({
           query: 'query($login: String!) { user(login: $login) { id } }',
           variables: { login },
         }),
-      }).then((result) =>
-        result?.data?.user?.id
-          ? fetchJson('https://7tv.io/v3/users/twitch/' + result.data.user.id)
-          : null,
+      });
+      id = result?.data?.user?.id;
+    }
+    if (id) return fetchJson('https://7tv.io/v3/users/twitch/' + id);
+  }
+  function loadEmotes(login, fragment) {
+    emoteLogin = login;
+    emotes = null;
+    if (!emoteSets.has(login)) {
+      globalEmotes ||= fetchJson('https://7tv.io/v3/emote-sets/global').then(
+        (set) => toEmoteMap(set?.emotes),
       );
       emoteSets.set(
         login,
-        Promise.all([globalEmotes, channel]).then(
+        Promise.all([globalEmotes, channelEmotes(login, fragment)]).then(
           ([global, user]) =>
             new Map([...global, ...toEmoteMap(user?.emote_set?.emotes)]),
         ),
       );
+      if (emoteSets.size > 20) emoteSets.delete(emoteSets.keys().next().value);
     }
     emoteSets.get(login).then((map) => {
       if (emoteLogin !== login || emotes) return;
@@ -1035,7 +1133,7 @@
       )?.[1]
       .toLowerCase();
     if (!login) return;
-    login !== emoteLogin && loadEmotes(login);
+    login !== emoteLogin && loadEmotes(login, fragment);
     if (!emotes) return;
     doneFragments.add(fragment);
     const parts = fragment.textContent.split(/(\s+)/);
@@ -1065,43 +1163,57 @@
     return message.type === 26 ? 'raid' : '';
   }
   function hideNotice(notice) {
-    const key = Object.keys(notice).find((key) =>
-      key.startsWith('__reactFiber$'),
-    );
-    for (
-      let fiber = key && notice[key], depth = 0;
-      fiber && depth < 20;
-      fiber = fiber.return, depth++
-    ) {
-      const message = fiber.memoizedProps?.message;
-      if (typeof message?.type !== 'number') continue;
-      if (!noticeTypes.has(noticeType(message))) return;
-      const target = notice.querySelector('.chat-line__message')
-        ? notice.firstElementChild
-        : notice.closest('.chat-scrollable-area__message-container > *');
-      target?.setAttribute('data-nh-hidden', '');
-      return;
-    }
+    const message = reactProps(
+      notice,
+      (props) => typeof props.message?.type === 'number',
+    )?.message;
+    if (!message || !noticeTypes.has(noticeType(message))) return;
+    const target = notice.querySelector('.chat-line__message')
+      ? notice.firstElementChild
+      : notice.closest('.chat-scrollable-area__message-container > *');
+    target?.setAttribute('data-nh-hidden', '');
   }
-  function applyTheater() {
+  function applyTheater(event) {
+    if (event.target.tagName !== 'VIDEO') return;
+    const player = event.target.closest('.persistent-player');
+    if (!player) return;
     const path = location.pathname;
+    if (theaterRoute === path) return;
+    theaterRoute = '';
     if (
       !/^\/[a-z0-9_]{2,25}\/?$/i.test(path) ||
       /^\/(directory|search|settings|downloads|subscriptions|inventory|wallet|drops|turbo|prime|store|jobs|friends|messages|login|signup)\/?$/i.test(
         path,
       )
     )
-      return void (theaterRoute = path);
-    // player ignores the toggle until the stream has data and leaves theatre on channel switches
-    if (loadedRoute !== path) return;
-    const player = players[0];
-    const state = player?.getAttribute('data-a-player-state');
-    if (state === 'theatre') return void (theaterRoute = path);
-    const button =
-      state === '' && player.querySelector('button[aria-label*="alt+t" i]');
-    if (!button) return;
-    theaterRoute = path;
-    button.click();
+      return;
+    // Twitch ignores clicks before loadeddata and may replace the player while controls load
+    function enter() {
+      if (
+        !player.isConnected ||
+        location.pathname !== path ||
+        theaterRoute === path
+      )
+        return true;
+      const state = player.getAttribute('data-a-player-state');
+      if (state !== 'theatre') {
+        const button =
+          state === '' && player.querySelector('button[aria-label*="alt+t" i]');
+        if (!button || button.disabled) return false;
+        button.click();
+      }
+      theaterRoute = path;
+      return true;
+    }
+    if (enter()) return;
+    const observer = new MutationObserver(() => {
+      if (enter()) observer.disconnect();
+    });
+    observer.observe(player, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['data-a-player-state', 'aria-label', 'disabled'],
+    });
   }
   function cleanVideo(video) {
     if (!config.removeCarousel) return;
@@ -1152,18 +1264,12 @@
   }
   function markSection(section) {
     // collapsed side nav sections only differ by localized labels, react props carry the section id
-    const key = Object.keys(section).find((key) =>
-      key.startsWith('__reactFiber$'),
+    const props = reactProps(
+      section,
+      (props) => typeof props.section?.sectionId === 'string',
+      6,
     );
-    for (
-      let fiber = key && section[key], depth = 0;
-      fiber && depth < 6;
-      fiber = fiber.return, depth++
-    ) {
-      const id = fiber.memoizedProps?.section?.sectionId;
-      if (typeof id === 'string')
-        return void section.setAttribute('data-nh-section', id);
-    }
+    if (props) section.setAttribute('data-nh-section', props.section.sectionId);
   }
   function processMatch(match) {
     match.tagName === 'VIDEO' || match.tagName === 'SOURCE'
@@ -1182,7 +1288,6 @@
     if (element.nodeType !== 1) return;
     (element.tagName === 'BUTTON' || element.hasAttribute('data-a-target')) &&
       dismissGate(element);
-    if (!addedSelector) return;
     element.matches(addedSelector) && processMatch(element);
     element.firstElementChild &&
       element.querySelectorAll(addedSelector).forEach(processMatch);
@@ -1320,7 +1425,7 @@
     );
     hide(
       config.blockAds,
-      '[data-test-selector="sda-wrapper"], [data-a-target="browse-banner-ad-slot"], [data-a-target="directory-banner-ad-slot"]',
+      'html :is([data-a-target="frontpage-headliner-layout"], [data-a-target="browse-banner-ad-slot"], [data-a-target="directory-banner-ad-slot"], [data-a-target="search-banner-ad-slot"], [data-test-selector="sda-wrapper"], [data-test-selector="shoppable-sda-wrapper"], .stream-display-ad__wrapper_left-third, .stream-display-ad__iframe_pushdown)',
     );
     // display ads still shrink the video beside the hidden ad through these classes and inline sizes on its container
     if (config.blockAds)
@@ -1338,22 +1443,9 @@
       style.textContent = rules.join('\n');
       (document.head || document.documentElement).appendChild(style);
     }
-    if (
-      !config.removeCarousel &&
-      !config.keepTabActive &&
-      !config.theatreMode &&
-      !config.sevenTVEmotes &&
-      !noticeTypes.size &&
-      !highlightSelector &&
-      !sectionSelector
-    )
-      return;
+    if (!addedSelector) return;
     processAddedElement(document.documentElement);
     new MutationObserver((mutations) => {
-      // player mounts after route changes, so retry until the route is handled
-      config.theatreMode &&
-        theaterRoute !== location.pathname &&
-        applyTheater();
       for (const mutation of mutations)
         if (mutation.type === 'attributes')
           if (
@@ -1385,15 +1477,8 @@
       ],
     });
   }
-  config.theatreMode &&
-    document.addEventListener(
-      'loadeddata',
-      () => {
-        loadedRoute = location.pathname;
-        theaterRoute !== loadedRoute && applyTheater();
-      },
-      true,
-    );
+  if (config.theatreMode)
+    document.addEventListener('loadeddata', applyTheater, true);
   if (document.documentElement) startUI();
   else {
     const observer = new MutationObserver(() => {

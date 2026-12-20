@@ -36,6 +36,7 @@ https://raw.githubusercontent.com/nohuto/userscripts/refs/heads/main/src/youtube
   - [blockShorts](#blockshorts)
   - [masthead (top bar)](#masthead-top-bar)
   - [guide](#guide)
+    - [hideMemberships](#hidememberships)
   - [feeds](#feeds)
     - [hideFilterChips](#hidefilterchips)
     - [hideSearchShelves](#hidesearchshelves)
@@ -191,12 +192,16 @@ Hides 'Shorts' shelves, cards, tabs, sidebar entries, and redirects `/shorts/` p
 
 The sidebar (YouTube calls it the "guide").
 
-On layouts that have everything under "More":
+When YT groups links under "More":
 
 - `hideExplore` hides discovery links
-- `hideMoreFromYouTube` hides YouTube products. 
+- `hideMoreFromYouTube` hides YouTube products
 
 ![](assets/youtube/guide.png?raw=true)
+
+#### hideMemberships
+
+Hides "More > Memberships".
 
 ### feeds
 
@@ -260,15 +265,19 @@ Turns off the "Inline playback" setting, so hovering a thumbnail never starts a 
 
 ### disableAnimations
 
-Removes page transitions/animations outside the player (cosmetic), but causes +~50ms of style work on feed loads.
+Useful for browsers where you can enable reduced motion directly (e.g. Mullvad), it removes CSS animations and transitions across the site (sidebar, menus, search results,player controls, it also hides the animated ambient background behind the player.
+
+This causes a few (I measured 5-10) ms worse page loads.
 
 ## Twitch
 
 ### blockAds
 
-Uses an ad-free backup during a live break whenever theres one available (up to 360p for `autoplay`). If no source has playable live video, the player can run out of buffered footage, it then shows "Waiting for live video" until a usable stream returns.
+Filters video ads and their prefetch requests. 
 
-VOD ads are answered with Twitchs own "no ad" response.
+During a break the player uses a backup with live content when available, when Twitch announces the return to live video, the player can start prefetching it.
+
+"Waiting for live video" means none of the checked sources had new live content, playback can then also pause when the buffer runs out.
 
 ### keepTabActive
 
