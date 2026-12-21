@@ -2,7 +2,7 @@
 // @name         YouTube Script
 // @namespace    nohuto/userscripts
 // @homepageURL  https://github.com/nohuto/userscripts
-// @supportURL   https://github.com/nohuto/userscripts/issuess
+// @supportURL   https://github.com/nohuto/userscripts/issues
 // @version      0.1.3
 // @description  Make YouTube usable
 // @author       nohuto
