@@ -1,6 +1,8 @@
 // ==UserScript==
 // @name         Twitch Script
 // @namespace    nohuto/userscripts
+// @homepageURL  https://github.com/nohuto/userscripts
+// @supportURL   https://github.com/nohuto/userscripts/issues
 // @version      0.1.3
 // @description  Make Twitch usable
 // @author       nohuto
